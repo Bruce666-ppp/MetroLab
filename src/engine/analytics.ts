@@ -3,6 +3,7 @@ import { HKD, netOperating } from './economy.ts'
 import { cityCoverage, getDistrictAccess, lineLength, servedStationIds, stationCapacity, trainLoad, waitingAt } from './network.ts'
 import { alignmentMetrics, allTrack, legacyRestricted } from './alignment.ts'
 import { DWELL, TRAIN_SPEED } from './network.ts'
+import { buildStationNetwork } from './stations.ts'
 import { curveSpeedKmh, ENGINEERING, trackLength, trackProfile } from './track.ts'
 import type { City, GameState, Line } from './types.ts'
 
@@ -13,7 +14,7 @@ export function networkReach(game: GameState) {
   return { served, active, planned: getDistrictAccess(city, game.stations) }
 }
 
-export function gameMetrics(game: GameState, reach: ReturnType<typeof networkReach>) {
+export function gameMetrics(game: GameState, reach: ReturnType<typeof networkReach>, stations = buildStationNetwork(game.stations, game.lines)) {
   const city = getCity(game.cityId)
   const { coverage, population, jobs, jobCoverage } = cityCoverage(city, game, reach.active)
   const today = game.today
@@ -29,7 +30,7 @@ export function gameMetrics(game: GameState, reach: ReturnType<typeof networkRea
     networkLength: game.infrastructure ? Object.values(game.infrastructure).reduce((sum, section) => sum + trackLength(section.pieces), 0) :
       game.lines.reduce((sum, line) => sum + lineLength(line), 0),
     operatingLines: new Set(fleet.map((train) => train.lineId)).size,
-    transferStations: game.stations.filter((station) => station.interchange && game.lines.filter((line) => line.stops.includes(station.id)).length > 1).length,
+    transferStations: [...stations.values()].filter((node) => node.interchange).length,
     servedShare: today.demand ? Math.min(1, today.arrived / today.demand) : 0,
     ridership: today.arrived,
     travelTime: today.arrived ? today.travelMinutes / today.arrived : undefined,

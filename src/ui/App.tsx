@@ -14,6 +14,7 @@ import { quoteInsertion, quoteLine, roundPoint } from '../engine/planning.ts'
 import { clearGame, loadGame, saveGame, saveSettings } from '../engine/save.ts'
 import type { Settings } from '../engine/save.ts'
 import { advanceGame, newGame, TICK } from '../engine/simulation.ts'
+import { buildStationNetwork } from '../engine/stations.ts'
 import type { GameState, Line, Mode, Speed, Station, TrackMethod } from '../engine/types.ts'
 import { CityMap } from './CityMap.tsx'
 import { Footer, Header, Indicators, ModeMenu, Tools } from './Chrome.tsx'
@@ -62,7 +63,8 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
 
   const activeLines = game.trains.filter((train) => train.active).map((train) => train.lineId).join('|')
   const reach = useMemo(() => networkReach(game), [game.stations, activeLines, game.revision])
-  const metrics = gameMetrics(game, reach)
+  const stationNetwork = useMemo(() => buildStationNetwork(game.stations, game.lines), [game.stations, game.revision])
+  const metrics = gameMetrics(game, reach, stationNetwork)
   const defaultLine = Math.max(0, ...game.lines.map((line) => line.number)) + 1
   const editedLine = draft && game.lines.find((line) => line.id === draft.id)
   const draftQuote = draft && quoteLine(game, draftDesign(game, draft), editedLine)
@@ -199,7 +201,8 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     destination.push(current.current)
     setUndoSize(pausedUndo.current.length)
     setRedoSize(pausedRedo.current.length)
-    replaceGame(next)
+    // Keep station IDs reserved if a player discards the redo branch.
+    replaceGame({ ...next, nextId: Math.max(next.nextId, current.current.nextId) })
     setSelection(undefined)
     setNotice({ key: redo ? 'service.redone' : 'notice.undone' })
   }
@@ -513,7 +516,8 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   const back = () => pick(undefined)
   const changeLanguage = (language: Settings['language']) => setSettings((value) => ({ ...value, language }))
   const line = selection?.type === 'line' ? game.lines.find((entry) => entry.id === selection.id) : undefined
-  const station = selection?.type === 'station' ? game.stations.find((entry) => entry.id === selection.id) : undefined
+  const stationNode = selection?.type === 'station' ? stationNetwork.get(selection.id) : undefined
+  const station = stationNode?.station
   const train = selection?.type === 'train' ? game.trains.find((entry) => entry.id === selection.id) : undefined
   const showTabs = playing || Boolean(selection)
   const showHint = playing && tool !== 'select'
@@ -528,7 +532,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
         canUndo={draft ? draftUndo.current.length > 0 : undoSize > 0}
         canRedo={draft ? draftRedo.current.length > 0 : redoSize > 0} canCancel={showHint} cancel={cancel}/>
       <section className="map-panel" aria-label={t('map.name')}>
-        <CityMap key={session} game={game} reach={reach} layer={settings.layer} tool={tool}
+        <CityMap key={session} game={game} stationNetwork={stationNetwork} reach={reach} layer={settings.layer} tool={tool}
           setLayer={(layer) => setSettings((value) => ({ ...value, layer }))} selected={selection}
           flat={settings.view === 'plan'} toggleView={() => setSettings((value) =>
             ({ ...value, view: value.view === 'plan' ? 'city' : 'plan' }))}
@@ -567,8 +571,9 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
               toggle={(id) => setInsertion({ ...insertion, chosen: insertion.chosen.includes(id)
                 ? insertion.chosen.filter((entry) => entry !== id) : [...insertion.chosen, id] })}
               cancel={() => setInsertion(undefined)} commit={() => insertStation(insertion.point, insertion.chosen)}/>
-            : station ? <StationPanel key={station.id} game={game} station={station} reach={reach} playing={playing} act={act}
-              back={back} pickLine={selectLine} move={() => setTool('move')} remove={() => setConfirmation({
+            : stationNode && station ? <StationPanel key={station.id} game={game} node={stationNode} network={stationNetwork}
+              reach={reach} playing={playing} act={act} back={back} pickLine={selectLine} pickStation={selectStation}
+              move={() => setTool('move')} remove={() => setConfirmation({
                 title: t('station.removeTitle'), body: t('station.removeBody'),
                 destructive: true, action: () => { if (act({ type: 'removeStation', id: station.id })) back() },
               })}/>
@@ -586,7 +591,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
                 action: () => { if (act({ type: 'sellTrain', id: train.id })) selectLine(train.lineId) },
               })}/>
             : selection?.type === 'district' ? <DistrictPanel game={game} reach={reach} id={selection.id} back={back}/>
-            : playing ? <NetworkOverview game={game} metrics={metrics} guidance={settings.guides}
+            : playing ? <NetworkOverview game={game} network={stationNetwork} metrics={metrics} guidance={settings.guides}
               create={() => beginLine()} pickLine={selectLine} pickStation={selectStation} start={() => setRate(1)}/>
             : <ModeMenu save={save} choose={choose} resume={resume} game={game} selectLine={(entry) => selectLine(entry.id)}/>}
         </div>

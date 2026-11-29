@@ -3,6 +3,7 @@ import { HKD } from './economy.ts'
 import { clamp } from './geometry.ts'
 import { DWELL, nextStop, trainLoad, waitingAt, stationCapacity } from './network.ts'
 import type { AccessLink } from './network.ts'
+import { buildStationNetwork } from './stations.ts'
 import { trackProfile } from './track.ts'
 import type { Direction, GameState, Leg } from './types.ts'
 
@@ -40,35 +41,41 @@ export interface Journey {
 
 export function makeRoutingNetwork(game: GameState): RoutingNetwork {
   const outgoing = new Map<string, Edge[]>()
-  const stationById = new Map(game.stations.map((station) => [station.id, station]))
+  const nodes = buildStationNetwork(game.stations, game.lines)
+  const fleetByLine = new Map<string, GameState['trains']>()
+  for (const train of game.trains) if (train.active) {
+    const fleet = fleetByLine.get(train.lineId) ?? []
+    fleet.push(train)
+    fleetByLine.set(train.lineId, fleet)
+  }
   for (const line of game.lines) {
-    const fleet = game.trains.filter((train) => train.lineId === line.id && train.active)
-    if (!fleet.length || line.suspended) continue
+    const fleet = fleetByLine.get(line.id)
+    if (!fleet?.length || line.suspended) continue
     const load = fleet.reduce((total, train) => total + trainLoad(train) / train.capacity, 0) / fleet.length
     const segments: Edge[] = []
     const directions: Direction[] = line.circular ? [1] : [1, -1]
     for (let i = 0; i < line.stops.length; i++) {
-      const from = stationById.get(line.stops[i])!
+      const from = line.stops[i]
       for (const direction of directions) {
         const next = nextStop(line, i, direction)
         if (next < 0 || next >= line.stops.length) continue
-        const to = stationById.get(line.stops[next])!
+        const to = line.stops[next]
         const section = sectionAt(line, i, direction)!
         const minutes = fleet.reduce((total, train) => total + trackProfile(section, train.speed, direction).duration, 0) / fleet.length + DWELL
-        segments.push({ lineId: line.id, board: from.id, alight: to.id, direction, minutes, wait: 0,
+        segments.push({ lineId: line.id, board: from, alight: to, direction, minutes, wait: 0,
           fare: game.hongKong ? line.fare ?? HKD.fare : 0 })
       }
     }
     const cycle = segments.reduce((sum, segment) => sum + segment.minutes, 0)
     for (const edge of segments) {
-      const crowd = waitingAt(game, edge.board) / stationCapacity(stationById.get(edge.board)!)
+      const crowd = waitingAt(game, edge.board) / stationCapacity(nodes.get(edge.board)!.station)
       edge.wait = 0.5 * Math.max(line.headway, cycle / fleet.length) * (1 + 0.5 * clamp(crowd + load, 0, 2))
       const neighbors = outgoing.get(edge.board) ?? []
       neighbors.push(edge)
       outgoing.set(edge.board, neighbors)
     }
   }
-  const transfers = new Set(game.stations.filter((station) => station.interchange).map((station) => station.id))
+  const transfers = new Set([...nodes].filter(([, node]) => node.interchange).map(([id]) => id))
   return { outgoing, transfers }
 }
 

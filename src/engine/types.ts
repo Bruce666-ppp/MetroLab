@@ -154,6 +154,13 @@ export interface HongKongOperations {
   alternatives: Record<'walk' | 'bus' | 'ferry', number>
 }
 
+export interface StationActivity {
+  requested: number
+  boarded: number
+  alighted: number
+  transferred?: number
+}
+
 export interface GameState {
   version: number
   cityId: string
@@ -170,7 +177,7 @@ export interface GameState {
   growth: Record<string, number>
   carry: Record<string, number>
   districtDemand: Record<string, number>
-  stationActivity: Record<string, { requested: number; boarded: number; alighted: number; transferred?: number }>
+  stationActivity: Record<string, StationActivity>
   today: Totals
   lifetime: Totals
   history: HistoryPoint[]

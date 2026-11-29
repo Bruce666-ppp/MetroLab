@@ -7,6 +7,7 @@ import type { gameMetrics } from '../engine/analytics.ts'
 import type { SaveSlot, Locale } from '../engine/save.ts'
 import type { GameState, Line, Mode, Speed } from '../engine/types.ts'
 import { dayLabel, gameMoney, lineCode, lineLabel, number, percent, timeLabel, weekdayLabel } from './format.ts'
+import { StationGlyph } from './StationGlyph.tsx'
 import type { Tool } from './interaction.ts'
 
 export function LanguageSwitch({ language, change }: { language: Locale; change: (language: Locale) => void }) {
@@ -106,10 +107,12 @@ export function LineBadge({ line }: { line: Pick<Line, 'number' | 'color'> }) {
 
 export function MapLegend() {
   const { t } = useTranslation()
+  const colors = ['#327b69', '#215d9c']
   return <div className="map-legend" aria-label={t('panel.legend')}>
-    <span><i className="legend-node" />{t('panel.station')}</span>
-    <span><i className="legend-node shared" />{t('panel.shared')}</span>
-    <span><i className="legend-node transfer" />{t('panel.transfer')}</span>
+    <span><svg viewBox="-12 -12 24 24" width="15" height="15" aria-hidden="true"><StationGlyph kind="ordinary" colors={colors}/></svg>{t('panel.station')}</span>
+    <span><svg viewBox="-12 -12 24 24" width="15" height="15" aria-hidden="true"><StationGlyph kind="terminal" colors={colors}/></svg>{t('stationNode.kind.terminal')}</span>
+    <span><svg viewBox="-12 -12 24 24" width="15" height="15" aria-hidden="true"><StationGlyph kind="shared" colors={colors}/></svg>{t('panel.shared')}</span>
+    <span><svg viewBox="-16 -16 32 32" width="19" height="19" aria-hidden="true"><StationGlyph kind="interchange" colors={colors}/></svg>{t('panel.transfer')}</span>
   </div>
 }
 

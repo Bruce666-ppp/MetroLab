@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-29
+
+- Added screen-sized station symbols for ordinary stops, termini and multicolor interchanges, with viewport culling, label collision handling and night visibility.
+- Added station selection that highlights every serving line, plus a station inspector with adjacent stops, service state and simulated passenger counts.
+- Unified station membership across map selection, transfer routing and station details. Existing save schemas retain their station IDs, names and track geometry.
+
 ## 2026-11-28
 
 - Added shared physical track and independent service stop patterns, interchange previews and zero construction cost for reused track and stations.

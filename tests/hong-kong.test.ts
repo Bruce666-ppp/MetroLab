@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applyAction } from '../src/engine/actions.ts'
 import type { Action } from '../src/engine/actions.ts'
-import { allTrack } from '../src/engine/alignment.ts'
+import { allTrack, trackHits } from '../src/engine/alignment.ts'
 import { lineDetails, networkReach } from '../src/engine/analytics.ts'
 import { getCity } from '../src/engine/city.ts'
 import { applyOperatingMinute, HKD, measurePieces } from '../src/engine/economy.ts'
@@ -14,9 +14,11 @@ import { railReuseOptions } from '../src/engine/rails.ts'
 import { makeRoutingNetwork, routesFrom } from '../src/engine/routing.ts'
 import { loadGame, saveGame } from '../src/engine/save.ts'
 import { advanceGame, newGame, SAVE_VERSION } from '../src/engine/simulation.ts'
+import { buildStationNetwork, stationOperatingState, stationPassengerCounts } from '../src/engine/stations.ts'
 import { pointOnTrack, radiusStatus, trackCurves, trackLength, trackStraight, unitsToMeters } from '../src/engine/track.ts'
 import type { GameState, LineDesign, Point, TrackMethod } from '../src/engine/types.ts'
 import { curveRadiusText } from '../src/ui/format.ts'
+import { layoutStationLabels, stationPositionIndex } from '../src/ui/stationMap.ts'
 
 const city = getCity(HONG_KONG)
 const fresh = () => newGame('career', HONG_KONG)
@@ -369,6 +371,106 @@ test('two lines with a paid interchange route riders and save the bilingual and 
   const slot = saveGame(storage, game)!
   assert.equal(slot.game.version, SAVE_VERSION)
   assert.deepEqual(loadGame(storage), JSON.parse(JSON.stringify(slot)))
+})
+
+test('station IDs connect passengers and serving lines across edits, shared track and saves', () => {
+  const positions = [central, admiralty, wanChai, { x: 893.6, y: 931.6 }, { x: 981.8, y: 906.7 }]
+  const draftIds = ['a', 'b', 'c', 'd', 'e']
+  let game = act(newGame('sandbox', HONG_KONG), { type: 'saveLine', design: {
+    ...plan(central, admiralty), stops: draftIds, proposed: Object.fromEntries(draftIds.map((id, index) => [id, positions[index]])),
+  } })
+  const spine = game.lines[0]
+  const [from, west, hub, east, end] = spine.stops
+  let nodes = buildStationNetwork(game.stations, game.lines)
+  assert.deepEqual([...nodes.values()].map((node) => [node.station.names?.en, node.kind, node.construction]), [
+    ['Central', 'terminal', 'built'], ['Admiralty', 'ordinary', 'built'], ['Wan Chai', 'ordinary', 'built'],
+    ['Causeway Bay', 'ordinary', 'built'], ['Tin Hau', 'terminal', 'built'],
+  ])
+  assert.deepEqual([...nodes.get(hub)!.neighbors], [[west, [spine.id]], [east, [spine.id]]])
+  assert.equal(stationOperatingState(nodes.get(hub)!, new Map([[spine.id, spine]]), false), 'awaiting')
+
+  const exhibition = { x: 814.6, y: 914 }
+  game = act(game, { type: 'saveLine', design: { ...plan(wanChai, exhibition), stops: [hub, 'b'], proposed: { b: exhibition } } })
+  const branch = game.lines[1]
+  assert.equal(game.stations.length, 6)
+  const crossing = plan({ x: 871, y: 928 }, { x: 872, y: 971 })
+  game = act(game, { type: 'saveLine', design: { ...crossing, controls: { 'a|b': [{ x: 871.5, y: 949.5 }] } } })
+  const crossingLine = game.lines[2]
+  const crossings = trackHits(game.lines, { x: 871.2, y: 937.2 }, 1).map(({ lineId }) => lineId)
+  assert.deepEqual(new Set(crossings), new Set([spine.id, crossingLine.id]))
+  assert.equal(game.stations.length, 8)
+  for (const id of [spine.id, branch.id, crossingLine.id]) game = act(game, { type: 'buyTrain', id })
+  const routing = makeRoutingNetwork(game)
+  const trip = routesFrom(routing, [{ stationId: from, minutes: 0 }])
+  assert.deepEqual(trip([{ stationId: branch.stops[1], minutes: 0 }])?.legs.map(({ lineId, board, alight }) => [lineId, board, alight]),
+    [[spine.id, from, hub], [branch.id, hub, branch.stops[1]]])
+  assert.equal(trip([{ stationId: crossingLine.stops[1], minutes: 0 }]), undefined)
+  assert.deepEqual([...routing.transfers], [hub])
+  assert.equal(stationOperatingState(buildStationNetwork(game.stations, game.lines).get(hub)!,
+    new Map(game.lines.map((line) => [line.id, line])), networkReach(game).served.has(hub)), 'operating')
+
+  const reused = railReuseOptions(game, west, hub)[0].path
+  const shared = { ...plan(admiralty, wanChai), stops: [west, hub], proposed: {}, reuse: { [west + '|' + hub]: reused } }
+  assert.equal(quoteLine(game, shared).cost, 0)
+  assert.ok(quoteLine(game, shared).operatingHourly > 0)
+  game = act(game, { type: 'saveLine', design: shared })
+  const third = game.lines.at(-1)!
+  assert.deepEqual(third.track[0].rails, game.lines[0].track[1].rails)
+  nodes = buildStationNetwork(game.stations, game.lines)
+  assert.equal(nodes.get(hub)!.kind, 'interchange')
+  assert.deepEqual(nodes.get(hub)!.services.map(({ lineId }) => lineId), [spine.id, branch.id, third.id])
+  assert.deepEqual(nodes.get(hub)!.neighbors.get(west), [spine.id, third.id])
+
+  const original = nodes.get(hub)!.station
+  const moved = { x: 782, y: 956 }
+  game = act(game, { type: 'moveStation', id: hub, point: moved })
+  assert.deepEqual(game.stations.find(({ id }) => id === hub)?.names, original.names)
+  for (const line of game.lines.filter((line) => line.stops.includes(hub))) {
+    for (const section of line.track) {
+      if (section.from === hub) assert.deepEqual(section.pieces[0].from, moved)
+      if (section.to === hub) assert.deepEqual(section.pieces.at(-1)!.to, moved)
+    }
+  }
+  game = act(game, { type: 'removeLine', id: spine.id })
+  nodes = buildStationNetwork(game.stations, game.lines)
+  assert.deepEqual(nodes.get(hub)!.services.map(({ lineId }) => lineId), [branch.id, third.id])
+  assert.deepEqual(nodes.get(hub)!.station.position, moved)
+  assert.deepEqual(nodes.get(hub)!.station.names, original.names)
+  assert.equal(nodes.get(end)!.kind, 'standalone')
+  assert.ok(reused.every(({ id }) => game.infrastructure![id]))
+
+  const data = new Map<string, string>()
+  const io = { setItem: (key: string, value: string) => data.set(key, value), getItem: (key: string) => data.get(key) ?? null,
+    removeItem: (key: string) => data.delete(key) }
+  const passenger = { count: 4, started: game.minute, readyAt: game.minute, egress: 2,
+    legs: [{ lineId: branch.id, board: hub, alight: branch.stops[1], direction: 1 as const }] }
+  game.queues[hub] = [passenger, { ...passenger, count: 6, readyAt: game.minute + 2 }]
+  game.stationActivity[hub] = { requested: 15, boarded: 5, alighted: 3, transferred: 2 }
+  saveGame(io, game)
+  const saved = loadGame(io)!.game
+  assert.deepEqual(buildStationNetwork(saved.stations, saved.lines), nodes)
+  assert.deepEqual(stationPassengerCounts(saved, hub), {
+    requested: 15, boarded: 5, alighted: 3, transferred: 2, waiting: 4,
+  })
+})
+
+test('station spatial lookup handles dense maps and keeps a prioritized label available', () => {
+  const fixture = railway(kennedyTown, central, 0).stations[0]
+  const stations = Array.from({ length: 1000 }, (_, i) => ({
+    ...fixture, id: 'station-index-' + i, position: { x: i % 40 * 26, y: Math.floor(i / 40) * 26 },
+  }))
+  const moved = { x: 815, y: 777 }
+  const index = stationPositionIndex(stations, { [stations[0].id]: moved })
+  assert.equal(index.closest(moved, 2)?.station.id, stations[0].id)
+  assert.equal(index.closest({ x: 0, y: 0 }, 8), undefined)
+  const visible = index.inView({ left: 520, right: 590, top: 390, bottom: 460 })
+  assert.equal(visible.length, 9)
+  const dense = [
+    { id: 'a', x: 56, y: 56, radius: 8, label: 'Admiralty', priority: 1 },
+    { id: 'b', x: 56, y: 56, radius: 13, label: 'Central', priority: 3 },
+  ]
+  const labels = layoutStationLabels(dense, 112, 92)
+  assert.deepEqual([...labels.keys()], ['b'])
 })
 
 test('taking a line back to track without service removes its fleet and preserves the independent stations', () => {

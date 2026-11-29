@@ -10,13 +10,15 @@ import { allTrack, sectionKey } from '../engine/alignment.ts'
 import { getCity } from '../engine/city.ts'
 import { canAfford, HKD, interchangePrice, milestoneValue, milestones, trainPrice, trainRefund, upgradePrice } from '../engine/economy.ts'
 import { activityPopulation, demandDirections } from '../engine/hongKongDemand.ts'
-import { LINE_COLORS, nextStop, stationCapacity, stationPreview, trainLoad, waitingAt } from '../engine/network.ts'
+import { LINE_COLORS, nextStop, stationCapacity, stationPreview, trainLoad } from '../engine/network.ts'
 import { waterTrackEnds } from '../engine/planning.ts'
 import type { quoteInsertion, quoteLine } from '../engine/planning.ts'
 import { railPathKey, railReuseOptions, railUsers } from '../engine/rails.ts'
+import { stationOperatingState, stationPassengerCounts } from '../engine/stations.ts'
+import type { StationNetwork, StationNode } from '../engine/stations.ts'
 import { ENGINEERING, trackLength, unitsPerMinuteToKmh, unitsToMeters } from '../engine/track.ts'
 import { trainPosition } from '../engine/trains.ts'
-import type { GameState, Line, Station, Train } from '../engine/types.ts'
+import type { GameState, Line, Train } from '../engine/types.ts'
 import { LineBadge } from './Chrome.tsx'
 import { ConstructionBudget, CurveRestrictions, MethodSelector } from './Engineering.tsx'
 import { districtLabel, gameMoney, lineLabel, number, percent, stationLabel, stationNameAt, timeLabel, trainCode } from './format.ts'
@@ -44,12 +46,15 @@ export function Rows({ entries }: { entries: [ReactNode, ReactNode][] }) {
     <div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
 }
 
-export function NetworkOverview({ game, metrics, guidance, create, pickLine, pickStation, start }: {
-  game: GameState; metrics: ReturnType<typeof gameMetrics>; guidance: boolean
+const stationListPage = 48
+
+export function NetworkOverview({ game, network, metrics, guidance, create, pickLine, pickStation, start }: {
+  game: GameState; network: StationNetwork; metrics: ReturnType<typeof gameMetrics>; guidance: boolean
   create: () => void; pickLine: (id: string) => void; pickStation: (id: string) => void; start: () => void
 }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage ?? 'en'
+  const [stationLimit, setStationLimit] = useState(stationListPage)
   const step = game.stations.length < 2 ? 0 : !game.lines.length ? 1 : !metrics.fleet ? 2 : game.lifetime.arrived === 0 ? 3 : 4
   const guide = [
     { key: 'station', action: create, icon: MapPinPlus },
@@ -86,9 +91,12 @@ export function NetworkOverview({ game, metrics, guidance, create, pickLine, pic
     </section>
     <section className="panel-section">
       <div className="section-heading"><h3>{t('panel.stations')}</h3></div>
-      {game.stations.length ? game.stations.map((station) => <button type="button" className="entity-row compact-row" key={station.id} onClick={() => pickStation(station.id)}>
-        <span className={'station-list-mark' + (station.interchange ? ' transfer' : '')}/><span>{stationLabel(game, station, t)}</span><ChevronRight size={15}/>
+      {game.stations.length ? game.stations.slice(0, stationLimit).map((station) => <button type="button" className="entity-row compact-row" key={station.id} onClick={() => pickStation(station.id)}>
+        <span className={'station-list-mark' + (network.get(station.id)?.interchange ? ' transfer' : '')}/><span>{stationLabel(game, station, t)}</span><ChevronRight size={15}/>
       </button>) : <p className="section-empty">{t('panel.noStations')}</p>}
+      {stationLimit < game.stations.length && <button type="button" className="text-button" onClick={() => setStationLimit(stationLimit + stationListPage)}>
+        {t('stationNode.showMore')}
+      </button>}
     </section>
     {game.mode === 'career' && !game.hongKong && <section className="panel-section goals">
       <div className="section-heading"><h3>{t('panel.goals')}</h3></div>
@@ -104,31 +112,30 @@ export function NetworkOverview({ game, metrics, guidance, create, pickLine, pic
   </div>
 }
 
-export function StationPanel({ game, station, reach, playing, back, act, pickLine, move, remove }: {
-  game: GameState; station: Station; reach: ReturnType<typeof networkReach>; playing: boolean; back: () => void
-  act: (action: Action) => boolean; pickLine: (id: string) => void; move: () => void; remove: () => void
+export function StationPanel({ game, node, network, reach, playing, back, act, pickLine, pickStation, move, remove }: {
+  game: GameState; node: StationNode; network: StationNetwork; reach: ReturnType<typeof networkReach>; playing: boolean; back: () => void
+  act: (action: Action) => boolean; pickLine: (id: string) => void; pickStation: (id: string) => void; move: () => void; remove: () => void
 }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage ?? 'en'
+  const { station, services, neighbors, kind, interchange: transfer } = node
   const name = stationLabel(game, station, t)
   const [rename, setRename] = useState(station.names?.en ?? station.name)
   const [renameChinese, setRenameChinese] = useState(station.names?.zh ?? '')
   const preview = stationPreview(getCity(game.cityId), game, station.position, station.id)
-  const lines = game.lines.filter((line) => line.stops.includes(station.id))
-  const transfer = lines.length >= 2 && station.interchange
-  const shared = lines.length >= 2 && !transfer
-  const activity = game.stationActivity[station.id]
+  const lineById = new Map(game.lines.map((line) => [line.id, line]))
+  const operating = stationOperatingState(node, lineById, reach.served.has(station.id))
+  const activity = stationPassengerCounts(game, station.id)
   const interchange = interchangePrice(game)
-  return <div className="detail-panel">
+  return <div className="detail-panel" data-testid="station-detail" data-id={station.id}>
     <BackButton onClick={back}/>
     <div className="detail-heading">
       <span className="detail-icon"><MapPin size={22}/></span>
-      <div><p className="section-label">{t('station.title')} · {t('station.level', { level: station.level })}</p><h2>{name}</h2></div>
+      <div><p className="section-label">{t('stationNode.kind.' + kind)} · {t('station.level', { level: station.level })}</p><h2>{name}</h2></div>
     </div>
-    <div className="status-label"><span className={reach.served.has(station.id) ? 'active-dot' : 'paused-dot'}/>
-      {t(reach.served.has(station.id) ? 'station.active' : 'station.planned')}
-      {transfer && <span className="secondary-status">{t('station.transfer')}</span>}
-      {shared && <span className="secondary-status">{t('station.shared')}</span>}
+    <div className="status-label"><span className={operating === 'operating' ? 'active-dot' : 'paused-dot'}/>
+      <span>{t('stationNode.operating.' + operating)}</span>
+      <span className="secondary-status">{t('stationNode.' + node.construction)}</span>
     </div>
     {station.names && <p className="station-other-name">{locale === 'zh-HK' ? station.names.en : station.names.zh}</p>}
     {playing && <form className={'rename-form' + (station.names ? ' bilingual-rename' : '')} onSubmit={(event) => {
@@ -145,18 +152,35 @@ export function StationPanel({ game, station, reach, playing, back, act, pickLin
     <DataGrid values={[
       [t('station.population'), number(preview.population, locale)],
       [t('station.jobs'), number(preview.jobs, locale)],
-      [t('station.waiting'), number(waitingAt(game, station.id), locale)],
+      [t('station.waiting'), number(activity.waiting, locale)],
       [t('station.capacity'), number(stationCapacity(station), locale)],
       [t('station.catchment'), t('map.meters', { value: number(unitsToMeters(preview.radius), locale) })],
-      [t('station.demand'), number(activity?.requested ?? 0, locale)],
+      [t('station.demand'), number(activity.requested, locale)],
     ]} />
-    <Rows entries={[[t('station.boarded'), number(activity?.boarded ?? 0, locale)],
-      [t('station.alighted'), number(activity?.alighted ?? 0, locale)],
-      ...(game.hongKong ? [[t('hk.transfers'), number(activity?.transferred ?? 0, locale)] as [string, string]] : [])]}/>
-    {lines.length > 0 && <div className="chip-list" aria-label={t(transfer ? 'hk.transferLines' : 'panel.lines')}>{lines.map((line) =>
-      <button type="button" key={line.id} onClick={() => pickLine(line.id)} title={lineLabel(line, t, !playing, game)}><LineBadge line={line}/></button>)}</div>}
+    <Rows entries={[[t('station.boarded'), number(activity.boarded, locale)],
+      [t('station.alighted'), number(activity.alighted, locale)],
+      [t('hk.transfers'), number(activity.transferred, locale)]]}/>
+    <section className="detail-section" data-testid="station-line-list">
+      <div className="section-heading"><h3>{t(transfer ? 'hk.transferLines' : 'stationNode.serviceLines')}</h3></div>
+      {services.length ? services.map(({ lineId, terminal }) => {
+        const line = lineById.get(lineId)!
+        return <button type="button" className="entity-row compact-row" key={lineId} onClick={() => pickLine(lineId)}>
+          <LineBadge line={line}/><span>{lineLabel(line, t, false, game)}
+            {terminal && kind !== 'terminal' && <small>{t('stationNode.kind.terminal')}</small>}</span><ChevronRight size={15}/>
+        </button>
+      }) : <p className="section-empty">{t('service.unserved')}</p>}
+    </section>
+    <section className="detail-section" data-testid="station-neighbors">
+      <div className="section-heading"><h3>{t('stationNode.adjacent')}</h3></div>
+      {neighbors.size ? [...neighbors].map(([id, lineIds]) => <button type="button" className="station-neighbor"
+        key={id} onClick={() => pickStation(id)}>
+        <span>{stationLabel(game, network.get(id)!.station, t)}</span>
+        <span className="station-neighbor-lines">{lineIds.map((lineId) => <LineBadge key={lineId} line={lineById.get(lineId)!}/>)}</span>
+        <ChevronRight size={15}/>
+      </button>) : <p className="section-empty">{t('stationNode.noAdjacent')}</p>}
+    </section>
     {playing && <div className="detail-actions">
-      {shared && <><ActionButton kind="primary" disabled={!canAfford(game, interchange)}
+      {kind === 'shared' && <><ActionButton kind="primary" disabled={!canAfford(game, interchange)}
         onClick={() => act({ type: 'interchange', id: station.id })}>
         <Route size={16}/>{t('station.buildTransfer')}<small>{gameMoney(game, interchange, locale)}</small>
       </ActionButton><p className="small-hint">{t('station.transferNote')}</p></>}

@@ -154,8 +154,12 @@ a { color: inherit; }
 .is-panning .city-map-svg { cursor: grabbing; }
 .map-station { cursor: pointer; }
 .tool-station .map-station, .tool-move .map-station { cursor: crosshair; }
-.map-station:focus-visible { filter: drop-shadow(0 0 4px #1b9479); outline: none; }
+.map-station:focus { outline: none; }
+.map-station:focus-visible { filter: drop-shadow(0 0 4px #1b9479); }
 .station-name { fill: #214944; font-weight: 700; stroke: #fbfbf5; stroke-width: 3px; stroke-linejoin: round; paint-order: stroke; }
+.station-label { stroke-width: 3.5px; }
+[data-night="true"] .station-label { fill: #fffdf2; stroke: #284543; }
+.station-night-glow { stroke: #fff8eb; stroke-width: 1.8px; }
 .curve-label { fill: #325755; font-variant-numeric: tabular-nums; }
 .curve-label.restricted { fill: #974916; }
 .service-tip { max-width: 228px; }
@@ -339,6 +343,11 @@ kbd { font-family: var(--mono); font-size: .76rem; border-radius: 4px; border: 1
 .entity-row small { display: block; color: var(--muted); margin-top: 3px; font-size: .75rem; font-weight: 530; }
 .entity-row strong, .entity-row > span { min-width: 0; overflow-wrap: anywhere; }
 .compact-row { padding: 7px 0; font-size: .81rem; }
+.station-neighbor { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; width: 100%; padding: 7px 0; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; font-size: .81rem; }
+.station-neighbor > span:first-child { overflow-wrap: anywhere; }
+.station-neighbor:hover { color: var(--green); }
+.station-neighbor-lines { display: flex; gap: 3px; flex-wrap: wrap; justify-content: end; max-width: 100px; }
+.station-neighbor-lines .line-badge { min-width: 21px; min-height: 19px; padding: 1px 3px; font-size: .69rem; }
 .station-list-mark { display: block; width: 11px; height: 11px; border: 2px solid #3f7466; border-radius: 100%; }
 .station-list-mark.transfer { outline: 1px solid #3f7466; outline-offset: 2px; }
 .goal-item { padding: 7px 0; font-size: .78rem; }
@@ -445,9 +454,6 @@ kbd { font-family: var(--mono); font-size: .76rem; border-radius: 4px; border: 1
 .footer-lines button:hover { filter: brightness(.9); }
 .map-legend { display: flex; align-items: center; gap: 14px; font-size: .76rem; white-space: nowrap; }
 .map-legend > span { display: inline-flex; align-items: center; gap: 5px; }
-.legend-node { width: 10px; height: 10px; display: inline-grid; place-items: center; border: 1.5px solid #49736a; border-radius: 100%; background: #f9fffa; }
-.legend-node.shared::after { content: ""; width: 4px; height: 4px; border-radius: 50%; background: #578075; }
-.legend-node.transfer { outline: 1px solid #49736a; outline-offset: 2px; margin: 0 2px; }
 
 .game-dialog { width: min(92vw, 440px); max-height: min(85dvh, 620px); border: 1px solid #b6ccbf; border-radius: 9px; padding: 0; color: var(--ink); background: var(--paper); box-shadow: 0 12px 45px #112e2f30; }
 .game-dialog::backdrop { background: #102a2b83; }

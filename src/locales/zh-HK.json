@@ -236,6 +236,28 @@
     "east": "東",
     "west": "西"
   },
+  "stationNode": {
+    "built": "已建成",
+    "kind": {
+      "standalone": "獨立站",
+      "ordinary": "普通站",
+      "terminal": "總站",
+      "shared": "共用站 · 暫未開通轉乘",
+      "interchange": "換乘站"
+    },
+    "operating": {
+      "operating": "營運中",
+      "unconnected": "未連接線路",
+      "suspended": "暫停服務",
+      "awaiting": "尚未開通"
+    },
+    "serviceLines": "服務線路",
+    "adjacent": "相鄰車站",
+    "noAdjacent": "沒有相鄰車站",
+    "snapConnect": "點擊連接既有車站。",
+    "snapTransfer": "點擊連接既有車站並建立換乘。",
+    "showMore": "顯示更多車站"
+  },
   "line": {
     "title": "線路",
     "defaultName": "{{number}} 號線",

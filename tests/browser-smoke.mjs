@@ -86,6 +86,154 @@ async function save(page, zh = false) {
   return page.evaluate(() => JSON.parse(localStorage.getItem('metrolab.save')).game)
 }
 
+async function verifyStationNetwork() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' })
+  page.setDefaultTimeout(10000)
+  const island = [[642.7, 913.5], [705.5, 942.3], [785.4, 958.6], [893.6, 931.6], [981.8, 906.7]]
+  const names = ['Central', 'Admiralty', 'Wan Chai', 'Causeway Bay', 'Tin Hau']
+  const station = (name) => exact(map(page), name)
+  const glyphWidth = (marker) => marker.locator('.station-glyph').evaluate((glyph) => glyph.getBoundingClientRect().width)
+  const detail = page.getByTestId('station-detail')
+  const toolTip = page.getByTestId('station-services')
+  const labels = page.getByTestId('map-station-label')
+  await open(page)
+  await page.getByRole('button', { name: /Sandbox mode/ }).click()
+  await ready(page)
+  await exact(page, 'Draw line').click()
+  for (const point of island) await clickMap(page, point, true)
+  await page.getByLabel('Line name', { exact: true }).fill('Island Five')
+  await dock(page).getByRole('button', { name: 'Build alignment' }).click()
+  await exact(page, 'Network').click()
+  assert.equal(await stations(page).count(), 5)
+  assert.deepEqual(await labels.allTextContents(), names)
+  assert.deepEqual(await stations(page).evaluateAll((elements) => elements.map((element) => element.dataset.stationKind)),
+    ['terminal', 'ordinary', 'ordinary', 'ordinary', 'terminal'])
+  const hubId = await station('Wan Chai').getAttribute('data-id')
+  const originalWidth = await glyphWidth(station('Wan Chai'))
+  await exact(page, 'Zoom out').click()
+  await exact(page, 'Zoom out').click()
+  assert.equal(await stations(page).count(), 5)
+  assert.ok(Math.abs(await glyphWidth(station('Wan Chai')) - originalWidth) < 0.5)
+  assert.ok(await labels.count() <= 5)
+  await exact(page, 'Reset map view').click()
+
+  await exact(page, 'Draw line').click()
+  const nearHub = [804, 965]
+  await moveMap(page, nearHub)
+  await page.getByTestId('station-snap-tip').waitFor()
+  assert.equal(await page.getByTestId('station-snap-tip').innerText(), 'Click to connect to this station and create an interchange.')
+  assert.equal(await station('Wan Chai').getAttribute('data-snap'), 'true')
+  await toolTip.getByText('Island Five', { exact: true }).waitFor()
+  await clickMap(page, nearHub)
+  await clickMap(page, [814.6, 914], true)
+  await page.getByLabel('Line name', { exact: true }).fill('Exhibition Link')
+  await dock(page).getByRole('button', { name: 'Build alignment' }).click()
+  assert.equal(await stations(page).count(), 6)
+  assert.equal(await station('Wan Chai').getAttribute('data-id'), hubId)
+  assert.equal(await station('Wan Chai').getAttribute('data-station-kind'), 'interchange')
+  assert.ok(await glyphWidth(station('Wan Chai')) > originalWidth + 5)
+
+  await clickMap(page, island[2])
+  await detail.getByRole('heading', { name: 'Wan Chai' }).waitFor()
+  await detail.getByTestId('station-line-list').getByRole('button', { name: /Island Five/ }).waitFor()
+  await detail.getByTestId('station-line-list').getByRole('button', { name: /Exhibition Link/ }).waitFor()
+  await detail.getByTestId('station-neighbors').getByRole('button', { name: /Admiralty/ }).waitFor()
+  await detail.getByTestId('station-neighbors').getByRole('button', { name: /Causeway Bay/ }).waitFor()
+  await detail.getByTestId('station-neighbors').getByRole('button', { name: /Exhibition Centre/ }).waitFor()
+  await detail.getByText('Boardings today', { exact: true }).waitFor()
+  await detail.getByText('Awaiting service', { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-testid="committed-track"][data-highlighted="true"]').count(), 2)
+  await exact(page, 'Network').click()
+  await station('Wan Chai').focus()
+  await toolTip.getByText('Exhibition Link', { exact: true }).waitFor()
+  await page.keyboard.press('Enter')
+  await detail.getByRole('heading', { name: 'Wan Chai' }).waitFor()
+  const view = page.locator('.view-switch')
+  for (const mode of ['true', 'false']) {
+    if (await view.getAttribute('aria-pressed') !== mode) await view.click()
+    await ready(page)
+    assert.equal(await view.getAttribute('aria-pressed'), mode)
+    assert.equal(await stations(page).count(), 6)
+    assert.equal(await station('Wan Chai').getAttribute('data-id'), hubId)
+  }
+  const overview = await save(page)
+  assert.ok(overview.lines.every((line) => line.stops.includes(hubId)))
+  await page.reload()
+  await page.getByRole('button', { name: /Continue game/ }).click()
+  assert.equal(await station('Wan Chai').getAttribute('data-id'), hubId)
+  assert.equal(await station('Wan Chai').getAttribute('data-interchange'), 'true')
+  assert.deepEqual((await save(page)).stations, overview.stations)
+  for (let i = 0; i < 2; i++) {
+    const camera = await map(page).getAttribute('viewBox')
+    await moveMap(page, [799, 943])
+    await page.mouse.wheel(0, -85)
+    await page.waitForFunction((before) => document.querySelector('[data-testid="city-map"]').getAttribute('viewBox') !== before, camera)
+  }
+  await clickMap(page, island[2])
+  await screenshot(page, 'hong-kong-station-network')
+
+  await detail.getByTestId('station-line-list').getByRole('button', { name: /Exhibition Link/ }).click()
+  await exact(page, 'Remove line').click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click()
+  assert.equal(await station('Wan Chai').getAttribute('data-id'), hubId)
+  assert.equal(await station('Wan Chai').getAttribute('data-station-kind'), 'ordinary')
+  await exact(page, 'Undo').click()
+  assert.equal(await station('Wan Chai').getAttribute('data-interchange'), 'true')
+  await exact(page, 'Redo').click()
+  assert.equal(await station('Wan Chai').getAttribute('data-interchange'), 'false')
+  await exact(page, 'Undo').click()
+  await exact(page, '繁中').click()
+  await clickMap(page, island[2])
+  await detail.getByRole('heading', { name: '灣仔' }).waitFor()
+  await detail.getByRole('heading', { name: '相鄰車站' }).waitFor()
+  await page.close()
+
+  const night = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' })
+  night.setDefaultTimeout(10000)
+  await night.addInitScript((game) => localStorage.setItem('metrolab.save', JSON.stringify({
+    savedAt: new Date().toISOString(), game: { ...game, minute: 18 * 60 + 59.75 },
+  })), overview)
+  await open(night)
+  await night.getByRole('button', { name: /Continue game/ }).click()
+  assert.equal(await night.getByTestId('station-layer').getAttribute('data-night'), 'false')
+  await exact(night, 'Run simulation').click()
+  await night.locator('[data-testid="station-layer"][data-night="true"]').waitFor()
+  await exact(night, 'Pause').click()
+  assert.equal(await stations(night).count(), 6)
+  assert.equal(await night.locator('.station-night-glow').count(), 6)
+  assert.equal(await exact(map(night), 'Wan Chai').getAttribute('data-id'), hubId)
+  await night.close()
+}
+
+async function verifyStationCulling() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' })
+  page.setDefaultTimeout(10000)
+  const game = newGame('sandbox', 'hong-kong')
+  game.stations = Array.from({ length: 1000 }, (_, index) => ({
+    id: 'station-' + (index + 1), number: index + 1, name: '', names: { en: 'Stop ' + (index + 1), zh: '車站 ' + (index + 1) },
+    position: { x: 305 + index % 40 * 26, y: 325 + Math.floor(index / 40) * 26 },
+    district: '', level: 1, interchange: false, builtCost: 0, method: 'underground',
+  }))
+  game.nextId = game.stations.length + 1
+  await page.addInitScript((slot) => localStorage.setItem('metrolab.save', JSON.stringify(slot)),
+    { savedAt: new Date().toISOString(), game })
+  await open(page)
+  await page.getByRole('button', { name: /Continue game/ }).click()
+  await ready(page)
+  const overviewCount = await stations(page).count()
+  assert.equal(overviewCount, 1000)
+  assert.ok(await page.getByTestId('map-station-label').count() < overviewCount / 2)
+  assert.equal(await page.locator('.network-panel .compact-row').count(), 48)
+  await exact(page, 'Show more stations').click()
+  assert.equal(await page.locator('.network-panel .compact-row').count(), 96)
+  for (let i = 0; i < 5; i++) await exact(page, 'Zoom in').click()
+  const zoomCount = await stations(page).count()
+  assert.ok(zoomCount > 0 && zoomCount < overviewCount / 2)
+  await exact(page, 'Reset map view').click()
+  assert.equal(await stations(page).count(), overviewCount)
+  await page.close()
+}
+
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' })
   page.setDefaultTimeout(10000)
@@ -307,6 +455,7 @@ try {
     { savedAt: new Date().toISOString(), game: oldHarbourSave })
   await open(repair)
   await repair.getByRole('button', { name: /Continue game/ }).click()
+  await ready(repair)
   await repair.getByTestId('water-alignment-end').waitFor()
   await clickMap(repair, offshoreEnd)
   await repair.getByText(harbourWarning, { exact: false }).waitFor()
@@ -339,6 +488,7 @@ try {
   const relocatedCentral = [622, 926], branchControl = [746, 955]
   await open(sharing)
   await sharing.getByRole('button', { name: /Sandbox mode/ }).click()
+  await ready(sharing)
   await exact(sharing, 'Draw line').click()
   await clickMap(sharing, centralMtr, true)
   await clickMap(sharing, admiraltyMtr, true)
@@ -420,7 +570,7 @@ try {
   assert.equal(await sharing.getByTestId('shared-track').count(), 1)
   await exact(sharing, 'Undo').click()
   const undone = await save(sharing)
-  assert.deepEqual(undone, beforeEdit)
+  assert.deepEqual(undone, { ...beforeEdit, nextId: Math.max(beforeEdit.nextId, edited.nextId) })
   await exact(sharing, 'Redo').click()
   assert.deepEqual(await save(sharing), edited)
   await exact(sharing, '繁中').click()
@@ -479,8 +629,14 @@ try {
   await legacy.getByTestId('raised-cityscape').waitFor()
   assert.equal(await legacy.locator('.base-map text').count(), 0)
 
+  await verifyStationNetwork()
+  await verifyStationCulling()
   assert.deepEqual(errors, [])
-  console.log('Station sites, bilingual station names, shared services, curve thresholds, edit history, operations, mobile layout and legacy saves passed.')
+  console.log('Station entities, five-stop labels, interchange snapping, 1,000-station culling, 2D/2.5D, day/night, shared services, curve thresholds, edit history, operations, mobile layout and save restoration passed.')
+} catch (error) {
+  const failedPage = browser.contexts().at(-1)?.pages().at(0)
+  if (failedPage && screenshots) await screenshot(failedPage, 'smoke-failure').catch(() => {})
+  throw error
 } finally {
   await browser.close()
 }

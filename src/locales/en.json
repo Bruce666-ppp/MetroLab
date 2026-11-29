@@ -236,6 +236,28 @@
     "east": "East",
     "west": "West"
   },
+  "stationNode": {
+    "built": "Built",
+    "kind": {
+      "standalone": "Standalone station",
+      "ordinary": "Station",
+      "terminal": "Terminus",
+      "shared": "Shared stop · transfers closed",
+      "interchange": "Interchange"
+    },
+    "operating": {
+      "operating": "In service",
+      "unconnected": "Unconnected",
+      "suspended": "Service suspended",
+      "awaiting": "Awaiting service"
+    },
+    "serviceLines": "Serving lines",
+    "adjacent": "Adjacent stations",
+    "noAdjacent": "No adjacent stops",
+    "snapConnect": "Click to connect to this station.",
+    "snapTransfer": "Click to connect to this station and create an interchange.",
+    "showMore": "Show more stations"
+  },
   "line": {
     "title": "Line",
     "defaultName": "Line {{number}}",
