@@ -59,7 +59,7 @@ export interface StationLabelPosition {
   anchor: 'start' | 'middle' | 'end'
 }
 
-function labelWidth(name: string) {
+export function mapLabelWidth(name: string) {
   return Array.from(name).reduce((width, char) => width + (char.charCodeAt(0) > 0xff ? 12 : 7), 10)
 }
 
@@ -87,7 +87,7 @@ export function layoutStationLabels(candidates: StationLabelCandidate[], width: 
   for (const { id, label, x, y, radius, priority } of candidates.slice().sort((a, b) => b.priority - a.priority)) {
     if (priority < 0 || x < 0 || x > width || y < 0 || y > height) continue
     const gap = radius + 6
-    const textWidth = labelWidth(label)
+    const textWidth = mapLabelWidth(label)
     const alternatives: StationLabelPosition[] = [
       { x: 0, y: -gap, anchor: 'middle' }, { x: gap, y: 4, anchor: 'start' },
       { x: -gap, y: 4, anchor: 'end' }, { x: 0, y: gap + 10, anchor: 'middle' },

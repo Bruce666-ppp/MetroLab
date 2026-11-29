@@ -80,7 +80,11 @@ export function replaceDraftStop(draft: LineDraft, id: string, position?: Point)
   const controls = Object.fromEntries(Object.entries(draft.controls).map(([key, points]) =>
     [key.split('|').map((stop) => stop === old ? id : stop).join('|'), points]))
   return { ...draft, controls, stops: draft.stops.map((stop) => stop === old ? id : stop), replacement: undefined,
-    placingStation: false, proposed: position ? { ...draft.proposed, [id]: position } : draft.proposed }
+    proposed: position ? { ...draft.proposed, [id]: position } : draft.proposed }
+}
+
+export function placesHongKongStation(draft?: LineDraft, shift = false) {
+  return Boolean(draft && (draft.placingStation || draft.insertion !== undefined || draft.replacement !== undefined || shift))
 }
 
 export function appendHongKongStop(game: GameState, draft: LineDraft, id: string, position?: Point, tolerance = 0) {
@@ -114,7 +118,7 @@ export function appendHongKongStop(game: GameState, draft: LineDraft, id: string
   const placed = appendDraftStop({ ...draft, pending: before }, id, position ? point : undefined)
   const method = draft.method ?? 'underground'
   const previous = placed.stops[placed.stops.indexOf(id) - 1]
-  return { ...placed, pending: after, placingStation: false,
+  return { ...placed, pending: after,
     alignmentEnds: !previous && before.length ? { ...draft.alignmentEnds, head: before } : draft.alignmentEnds,
     methods: previous ? { ...draft.methods, [sectionKey(previous, id)]: method } : draft.methods,
     stationMethods: position ? { ...draft.stationMethods, [id]: method } : draft.stationMethods }
@@ -196,6 +200,7 @@ export function makeDraft(game: GameState, existing?: Line): LineDraft {
     stops: existing?.stops.slice() ?? [], proposed: {}, pending: [],
     controls: Object.fromEntries(existing?.track.map((section) => [sectionKey(section.from, section.to), section.controls]) ?? []),
     autoInterchanges: true, automaticName: existing ? existing.automaticName : true,
-    ...(game.hongKong ? { method: 'underground' as const, alignmentEnds: existing ? openEndPoints(existing) : undefined } : {}),
+    ...(game.hongKong ? { method: 'underground' as const, placingStation: !existing,
+      alignmentEnds: existing ? openEndPoints(existing) : undefined } : {}),
   }
 }

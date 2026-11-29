@@ -22,7 +22,7 @@ import type { GameState, Line, Train } from '../engine/types.ts'
 import { LineBadge } from './Chrome.tsx'
 import { ConstructionBudget, CurveRestrictions, MethodSelector } from './Engineering.tsx'
 import { districtLabel, gameMoney, lineLabel, number, percent, stationLabel, stationNameAt, timeLabel, trainCode } from './format.ts'
-import { editControl } from './interaction.ts'
+import { editControl, placesHongKongStation } from './interaction.ts'
 import type { LineDraft } from './interaction.ts'
 
 export function BackButton({ onClick }: { onClick: () => void }) {
@@ -194,9 +194,10 @@ export function StationPanel({ game, node, network, reach, playing, back, act, p
   </div>
 }
 
-export function LinePanel({ game, line, playing, back, station, edit, act, pickTrain, remove, removeSection }: {
+export function LinePanel({ game, line, playing, back, station, edit, act, pickTrain, remove, removeSection, addStation }: {
   game: GameState; line: Line; playing: boolean; back: () => void; station: (id: string) => void; edit: () => void
   act: (action: Action) => boolean; pickTrain: (id: string) => void; remove: () => void; removeSection: (index: number | 'head' | 'tail') => void
+  addStation: () => void
 }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage ?? 'en'
@@ -215,6 +216,10 @@ export function LinePanel({ game, line, playing, back, station, edit, act, pickT
       <p className="section-label">{t('line.title')}{line.circular ? ' · ' + t('line.loop') : ''}</p><h2>{lineLabel(line, t, !playing, game)}</h2>
     </div></div>
     <div className="status-label"><span className={active ? 'active-dot' : 'paused-dot'}/>{t(line.suspended ? 'hk.suspended' : active ? 'line.active' : 'line.planned')}</div>
+    {game.hongKong && !service && <div className="detail-actions">
+      {playing && <ActionButton kind="primary" onClick={addStation}><MapPinPlus size={16}/>{t('hk.addStationsToTrack')}</ActionButton>}
+      <p className="small-hint">{t('hk.unopened')}</p>
+    </div>}
     <DataGrid values={[
       [t('line.distance'), t('common.metros', { value: number(unitsToMeters(distance) / 1000, locale) })],
       [t('metric.activeFleet'), active + ' / ' + trains.length],
@@ -262,7 +267,7 @@ export function LinePanel({ game, line, playing, back, station, edit, act, pickT
           {train.active ? trainLoad(train) + ' / ' + train.capacity : t('train.waiting')}
         </small></span><ChevronRight size={15}/>
       </button>)}
-      {!trains.length && <p className="section-empty">{t(service ? 'line.noTrains' : 'hk.unopened')}</p>}
+      {!trains.length && service && <p className="section-empty">{t('line.noTrains')}</p>}
       {playing && service && <ActionButton kind="primary" onClick={() => act({ type: 'buyTrain', id: line.id })} disabled={!canAfford(game, price)}>
         <Plus size={17}/>{t('line.buy')}<small>{gameMoney(game, price, locale)}</small>
       </ActionButton>}
@@ -335,7 +340,8 @@ export function LineEditor({ game, draft, quote, defaultName, change, cancel, co
     <div className="section-heading editor-stops"><h3>{t('line.stopOrder')}</h3><span>{draft.stops.length}</span></div>
     <p className="small-hint">{draft.replacement !== undefined ? t('service.replaceHint', { station: stationName(draft.stops[draft.replacement]) }) :
       insertAt ? t('line.inserting', { station: stationLabel(game, insertAt, t) }) :
-      t(game.hongKong ? draft.kind === 'edit' ? 'hk.editControls' : 'hk.drawNext' : draft.kind === 'edit' ? 'engineering.editControls' : 'line.stopHint')}</p>
+      t(game.hongKong ? placesHongKongStation(draft) ? 'hk.placeDraftStation' : draft.kind === 'edit' ? 'hk.editControls' : 'hk.placeTrackControlHint' :
+        draft.kind === 'edit' ? 'engineering.editControls' : 'line.stopHint')}</p>
     <ol className="draft-stops" style={{ '--line-color': draft.color } as React.CSSProperties}>
       {draft.stops.map((id, index) => {
         const station = plannedStations.find((stop) => stop.id === id)
@@ -423,7 +429,7 @@ export function LineEditor({ game, draft, quote, defaultName, change, cancel, co
     {old && draft.kind === 'edit' && (old.stops.join('|') !== draft.stops.join('|') || old.circular !== draft.circular) &&
       <p className="small-hint">{t('line.topologyNotice')}</p>}
     <ActionButton kind="primary" onClick={commit} disabled={Boolean(quote.error || !quote.rows.length || !game.hongKong && draft.pending.length || draft.control)}>
-      <Route size={17}/>{t(old ? 'line.apply' : 'line.save')}
+      <Route size={17}/>{t(game.hongKong && !old && !draft.stops.length ? 'hk.buildTrackOnly' : old ? 'line.apply' : 'line.save')}
     </ActionButton>
   </div>
 }

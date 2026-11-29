@@ -534,10 +534,13 @@
       "elevated": "高架",
       "atGrade": "地面"
     },
-    "addDraftStation": "在線路加站",
-    "placeDraftStation": "按一下地圖以加入車站。",
-    "drawStart": "按一下地圖開始繪製走線。按住 Shift 再點擊可加入車站。",
-    "drawNext": "按一下地圖延長走線。按住 Shift 再點擊，或選用加站按鈕加入車站。",
+    "placementMode": "畫線模式",
+    "addDraftStation": "加入車站",
+    "placeDraftStation": "點擊地圖加入車站。",
+    "placeTrackControls": "軌道控制點",
+    "placeTrackControlHint": "點擊設定走線。按住 Shift 再點擊可加站。",
+    "buildTrackOnly": "僅建軌道",
+    "addStationsToTrack": "在軌道上加站",
     "stationHint": "按一下陸地以興建車站，或點擊軌道加站。",
     "confirmConstruction": "確認工程",
     "confirmCost": "工程費用為 {{cost}}。剩餘預算為 {{balance}}。",
@@ -592,7 +595,7 @@
       "ferry": "渡輪"
     },
     "helpIntro": "勘察港島和九龍。可由工程範圍內任何一點開始繪製走線，並自行決定車站位置。",
-    "helpEngineering": "一般點擊會加入走線控制點。按住 Shift 再點擊可加入車站。地下走線可穿越維港，預算會列出場地、軌道、車站及海底隧道費用。",
+    "helpEngineering": "繪製新線時，點擊地圖可加入車站。選擇「軌道控制點」可調整走線或先建軌道。兩種模式均可按住 Shift 再點擊加站。地下走線可穿越維港。",
     "attribution": "© 香港特區政府・空間數據共享平台",
     "legend": {
       "population": "每 250 米網格的居民數目",

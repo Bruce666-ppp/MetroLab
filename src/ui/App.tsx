@@ -21,7 +21,7 @@ import { Footer, Header, Indicators, ModeMenu, Tools } from './Chrome.tsx'
 import { ConfirmDialog, HelpDialog, SettingsDialog } from './Dialogs.tsx'
 import { gameMoney, stationLabel } from './format.ts'
 import { addGeometryControl, appendDraftStop, appendHongKongStop, availableLineColor, draftDesign, editControl, extensionChoices, makeDraft,
-  moveDraftStation, replaceDraftStop, smoothDraft } from './interaction.ts'
+  moveDraftStation, placesHongKongStation, replaceDraftStop, smoothDraft } from './interaction.ts'
 import type { LineDraft, MapTarget, Selection, Tool } from './interaction.ts'
 import { AnalyticsPanel, DistrictPanel, InsertionPanel, LineEditor, LinePanel, NetworkOverview, SharedTrackPanel, StationPanel, TrainPanel } from './Panels.tsx'
 
@@ -367,6 +367,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     } else if (tool === 'line') {
       const active = draftCurrent.current
       if (!active) return
+      const placingStation = city.hongKong && placesHongKongStation(active, target.shift)
       if (target.draggedStation) {
         const error = stationSiteError(city, target.point) ?? stationSiteError(city, roundPoint(target.point))
         if (error) { setNotice({ key: 'error.' + error, error: true }); return }
@@ -375,12 +376,14 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
         editDraft(editControl(active, target.draggedControl, target.point))
       } else if (active.control) {
         editDraft(editControl(active, active.control, target.point))
-      } else if (target.control && !target.shift && !active.placingStation) {
+      } else if (target.control && !target.shift && !placingStation) {
         editDraft({ ...active, control: target.control }, false)
       } else if (city.hongKong) {
-        if (target.selection?.type === 'station' && !active.placingControl) addStop(target.selection.id)
-        else if (target.shift || active.placingStation || active.replacement !== undefined) {
-          addStop('draft-' + nextDraftId.current++, target.point, target.surveyTolerance)
+        if (placingStation) {
+          if (target.selection?.type === 'station') addStop(target.selection.id)
+          else addStop('draft-' + nextDraftId.current++, target.point, target.surveyTolerance)
+        } else if (target.selection?.type === 'station' && active.stops.includes(target.selection.id)) {
+          return
         } else if (surfaceAt(target.point) === 'outside') setNotice({ key: 'error.outsideArea', error: true })
         else if (active.kind === 'edit' && active.insertion === undefined && active.stops.length >= 2 && !active.alignmentEnds?.head && !active.alignmentEnds?.tail) {
           editDraft(addGeometryControl(state, active, target.point))
@@ -540,10 +543,13 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
           clickMap={clickMap} addStop={addStop} stationMethod={stationMethod} setStationMethod={setStationMethod}
           chooseDraftLine={chooseDraftLine} commitLine={commitLine} cancelDraft={cancel} smooth={smooth}
           draftMethod={setDraftMethod}
+          setDraftPlacement={(placingStation) => {
+            const active = draftCurrent.current
+            if (active) editDraft({ ...active, placingStation, ...(placingStation ? {} : { insertion: undefined, replacement: undefined }) }, false)
+          }}
           toggleControl={() => {
             const active = draftCurrent.current
-            if (active) editDraft(game.hongKong ? { ...active, placingStation: !active.placingStation } :
-              { ...active, placingControl: !active.placingControl }, false)
+            if (active) editDraft({ ...active, placingControl: !active.placingControl }, false)
           }}/>
         {showHint && tool !== 'line' && <div className="map-mode-hint">
           <MapPinPlus size={16}/>
@@ -578,6 +584,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
                 destructive: true, action: () => { if (act({ type: 'removeStation', id: station.id })) back() },
               })}/>
             : line ? <LinePanel key={line.id} game={game} line={line} playing={playing} back={back} station={selectStation}
+              addStation={() => changeTool('station')}
               removeSection={(index) => setConfirmation({ title: t('hk.removeSection'), body: t('hk.removeSectionBody'), destructive: true,
                 action: () => { const result = action({ type: 'removeSection', id: line.id, index }); if (result && !result.id) back() } })}
               edit={() => beginLine(line)} act={act} pickTrain={selectTrain} remove={() => setConfirmation({

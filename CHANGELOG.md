@@ -2,6 +2,7 @@
 
 ## 2026-11-29
 
+- Restored station placement on ordinary clicks when drawing a new Hong Kong line. Added explicit track controls, a stop count and an add-stations action for unfinished routes.
 - Added screen-sized station symbols for ordinary stops, termini and multicolor interchanges, with viewport culling, label collision handling and night visibility.
 - Added station selection that highlights every serving line, plus a station inspector with adjacent stops, service state and simulated passenger counts.
 - Unified station membership across map selection, transfer routing and station details. Existing save schemas retain their station IDs, names and track geometry.

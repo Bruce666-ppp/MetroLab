@@ -26,9 +26,10 @@ import { curveRadiusText, gameMoney, lineCode, lineLabel, number, stationLabel, 
 import { HongKongAnalysis } from './HongKongAnalysis.tsx'
 import { HongKongMap } from './HongKongMap.tsx'
 import { StationLayer } from './StationLayer.tsx'
-import { stationPositionIndex } from './stationMap.ts'
+import { mapLabelWidth, stationPositionIndex } from './stationMap.ts'
 import type { Rect } from './stationMap.ts'
-import { appendDraftStop, appendHongKongStop, draftDesign, draftPosition, editControl, moveDraftStation } from './interaction.ts'
+import { appendDraftStop, appendHongKongStop, draftDesign, draftPosition, editControl, moveDraftStation, placesHongKongStation,
+  replaceDraftStop } from './interaction.ts'
 import type { ControlSelection, LineDraft, MapTarget, Selection, Tool } from './interaction.ts'
 
 interface Props {
@@ -53,6 +54,7 @@ interface Props {
   cancelDraft: () => void
   smooth: () => void
   toggleControl: () => void
+  setDraftPlacement: (station: boolean) => void
   draftMethod: (method: TrackMethod) => void
 }
 
@@ -62,7 +64,8 @@ type Gesture = { x: number; y: number; camera: Camera; pointer: number; kind: 'p
 const extent = (city: { width: number; height: number }): Camera => ({ x: city.width * 0.5, y: city.height * 0.5, zoom: 1 })
 
 export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLayer, flat, toggleView, tool, selected, draft, draftQuote, insertionPoint,
-  stationMethod, setStationMethod, clickMap, addStop, chooseDraftLine, commitLine, cancelDraft, smooth, toggleControl, draftMethod }: Props) {
+  stationMethod, setStationMethod, clickMap, addStop, chooseDraftLine, commitLine, cancelDraft, smooth, toggleControl, setDraftPlacement,
+  draftMethod }: Props) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage ?? 'en'
   const city = getCity(game.cityId)
@@ -191,11 +194,16 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   }
 
   function stationAt(point: Point, precise = false): Station | undefined {
-    if (tool === 'line' && (draft?.control || draft?.placingControl)) return undefined
-    if (hongKong && (tool === 'station' || tool === 'line' && precise)) {
-      return stationIndex.closest(point, Math.min(13, 14 / scale))?.station
+    if (tool === 'line') {
+      if (draft?.control || draft?.placingControl) return undefined
+      const radius = hongKong ? precise ? Math.min(13, 14 / scale) : Math.min(32, 18 / scale) : 18 / scale
+      const station = stationIndex.closest(point, radius)?.station
+      if (hongKong && !placesHongKongStation(draft, precise) && !(station && draft?.kind === 'edit' && draft.stops.includes(station.id))) {
+        return undefined
+      }
+      return station
     }
-    if (tool === 'line') return stationIndex.closest(point, Math.min(hongKong ? 32 : Infinity, 18 / scale))?.station
+    if (hongKong && tool === 'station') return stationIndex.closest(point, Math.min(13, 14 / scale))?.station
     const found = stationIndex.closest(point, 15 / scale)
     if (!found) return undefined
     const gap = distance(found.point, point) * scale
@@ -224,7 +232,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
     if (event.button > 2 || gesture.current) return
     const point = coordinates(event).world
     const primary = event.button === 0 && !event.shiftKey && !draft?.control
-    const control = primary && tool === 'line' && !draft?.placingStation && draft?.replacement === undefined ? selectableControl(point) : undefined
+    const control = primary && tool === 'line' && !(hongKong && placesHongKongStation(draft)) ? selectableControl(point) : undefined
     const marker = primary && (tool === 'line' || tool === 'move') && !control ? stationAt(point) : undefined
     const planned = primary && tool === 'line' && draft && !control ? draft.stops.find((id) =>
       draft.proposed[id] && distance(draft.proposed[id], point) * scale < 9) : undefined
@@ -289,6 +297,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   }
 
   const hoveredStation = hover && !panning ? stationAt(hover.world, hover.shift) : undefined
+  const placingStation = hongKong && placesHongKongStation(draft, hover?.shift)
   const hoverSiteError = hongKong && hover && tool !== 'select' ? stationSiteError(city, hover.world) : undefined
   const trackInsertion = hover && tool === 'station' && !hoveredStation && !hoverSiteError ? selectableInsertions(game, hover.world, 11 / scale) : []
   const previewPoint = insertionPoint ?? trackInsertion[0]?.point ?? (hover && hongKong ? roundPoint(hover.world) : hover?.world)
@@ -311,21 +320,27 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   else if (draft && hover && !panning && (draft.stops.length || hongKong && draft.pending.length)) {
     const last = draft.pending.at(-1) ?? draftPosition(game, draft, draft.stops.at(-1)!)
     if (draft.control) hoverDraft = editControl(draft, draft.control, hover.world)
-    else if ((hoveredStation || !last || distance(last, hover.world) > 13 / scale) && (draft.kind === 'draw' || draft.insertion !== undefined) &&
+    else if ((hoveredStation || !last || distance(last, hover.world) > 13 / scale) &&
+        (draft.kind === 'draw' || draft.insertion !== undefined || placingStation) &&
         (!hoveredStation || !draft.stops.includes(hoveredStation.id) && !oldDraftLine?.stops.includes(hoveredStation.id))) {
-      hoverDraft = hongKong ? draft.placingStation || hoveredStation ? appendHongKongStop(game, draft, hoveredStation?.id ?? ghostId,
-        hoveredStation ? undefined : hover.world, Math.min(11, 14 / scale)) : { ...draft, pending: [...draft.pending, hover.world] } :
-        appendDraftStop(draft, hoveredStation?.id ?? ghostId, hoveredStation ? undefined : hover.world)
+      const id = hoveredStation?.id ?? ghostId
+      const point = hoveredStation ? undefined : hover.world
+      if (!hongKong) hoverDraft = appendDraftStop(draft, id, point)
+      else if (!placingStation) hoverDraft = { ...draft, pending: [...draft.pending, hover.world] }
+      else if (hoveredStation || !hoverSiteError) {
+        hoverDraft = draft.replacement !== undefined ? replaceDraftStop(draft, id, point) :
+          appendHongKongStop(game, draft, id, point, Math.min(11, 14 / scale))
+      }
     }
   }
   const hoverQuote = hoverDraft ? quoteLine(game, draftDesign(game, hoverDraft), oldDraftLine) : undefined
   const drawnQuote = hoverQuote ?? draftQuote
   const drawnDraft = hoverDraft ?? draft
   const plannedStations = drawnQuote?.newStations.filter((station) => station.id !== ghostId) ?? []
-  const candidatePosition = draft && hover && !panning && !draft.control && !hoveredStation && !dragging
+  const candidatePosition = draft && hover && (!hongKong || placingStation) && !panning && !draft.control && !hoveredStation && !dragging
     ? roundPoint(hoverDraft?.proposed[ghostId] ?? hover.world) : undefined
   const candidateSiteError = candidatePosition && (hoverSiteError ?? stationSiteError(city, candidatePosition))
-  const matchingStation = hongKong && hover && !hoveredStation && !hoverSiteError && !panning && !dragging && (tool === 'line' || tool === 'station')
+  const matchingStation = hongKong && hover && !hoveredStation && !hoverSiteError && !panning && !dragging && (placingStation || tool === 'station')
     ? existingMtrStationAt(candidatePosition ?? previewPoint ?? hover.world, game.stations.filter((station) => !draft?.stops.includes(station.id))) : undefined
   const plannedStationHit = hongKong ? Math.min(13, 11 / scale) : 11 / scale
   let candidateName: string | undefined
@@ -333,6 +348,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
     const candidate = hoverQuote?.newStations.find((station) => station.id === ghostId)
     candidateName = candidate ? stationLabel(game, candidate, t) : stationNameAt(game, candidatePosition, t, game.stations.concat(plannedStations))
   }
+  const ghostStation = hongKong ? (candidateName || candidateSiteError ? candidatePosition : undefined) : hoverDraft?.proposed[ghostId]
   const engineeringHit = hover && layer === 'engineering' && tool === 'select'
     ? trackHits(game.lines, hover.world, 12 / scale)[0] : undefined
   const inspectionMethod = engineeringHit?.section.method ?? engineeringHit?.section.pieces[0].method
@@ -386,10 +402,11 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
     const below = markerSize + 17 / scale
     const above = -markerSize - 9 / scale
     const preferred = nearby && nearby.y < point.y ? below : offset
-    const width = (name.length * 8 + 12) / scale
+    const width = mapLabelWidth(name) / scale
     const left = point.x - (anchor === 'start' ? 0 : anchor === 'end' ? width : width / 2)
     const right = left + width
-    for (const dy of [preferred, preferred > 0 ? above : below, above - 17 / scale]) {
+    for (const dy of [preferred, preferred > 0 ? above : below, above - 17 / scale, below + 17 / scale,
+      above - 34 / scale, below + 34 / scale]) {
       const y = point.y + dy
       const top = y - 13 / scale, bottom = y + 3 / scale
       if (stationLabels.some((box) => box.left < right && box.right > left && box.top < bottom && box.bottom > top)) continue
@@ -522,20 +539,21 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
                 fontSize={12 / scale} vectorEffect="non-scaling-stroke" data-testid="draft-station-name">{name}</text>
             </g>
           })}
-          {hoverDraft?.proposed[ghostId] && <circle cx={hoverDraft.proposed[ghostId].x} cy={hoverDraft.proposed[ghostId].y}
+          {ghostStation && <circle cx={ghostStation.x} cy={ghostStation.y}
             r={markerSize} className={candidateSiteError || hoverQuote?.error && hoverQuote.error !== 'needsStops' ? 'ghost-station invalid' : 'ghost-station'}
-            vectorEffect="non-scaling-stroke" />}
+            vectorEffect="non-scaling-stroke" data-testid="draft-station-preview-marker"/>}
         </g>}
         {hongKong && curveSections.flatMap((section, sectionIndex) => trackCurves(section.pieces).map((curve, index) => {
           const restricted = curve.radius < ENGINEERING.restrictedRadius
           const value = curveRadiusText(curve.radius, ENGINEERING.restrictedRadius, locale)
           const label = t(restricted ? 'service.restrictedCurve' : 'service.curveRadius', { value })
+          const text = value + ' m'
           return <g key={sectionIndex + ':' + index} data-testid="curve-radius" data-radius={curve.radius} data-restricted={restricted}>
             <title>{label}</title>
             {restricted && <path d={trackPath(curve.pieces)} fill="none" stroke={trackColors.restricted} strokeWidth="4.2"
               strokeLinecap="round" vectorEffect="non-scaling-stroke"/>}
-            <text x={curve.point.x} y={curve.point.y + (index % 2 ? 17 : -12) / scale} textAnchor="middle"
-              fontSize={11 / scale} className={'station-name curve-label' + (restricted ? ' restricted' : '')}>{value} m</text>
+            <text x={curve.point.x} y={draftLabelY(curve.point, text, (index % 2 ? 17 : -12) / scale)} textAnchor="middle"
+              fontSize={11 / scale} className={'station-name curve-label' + (restricted ? ' restricted' : '')}>{text}</text>
           </g>
         }))}
         {trains.map(({ train, line }) =>
@@ -605,7 +623,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
         <b>{gameMoney(game, previewCost, locale)}</b>
       </>}
     </div>}
-    {hover && draft?.placingStation && candidateSiteError && <div className="map-build-tip invalid"
+    {hover && placingStation && candidateSiteError && <div className="map-build-tip invalid"
       style={{ left: clamp(hover.screen.x + 20, 8, Math.max(8, size.width - 218)),
         top: clamp(hover.screen.y + 20, 8, Math.max(8, size.height - 126)) }}>
       <span>{t('error.' + candidateSiteError)}</span>
@@ -644,7 +662,8 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
           inspectionMethod ? HKD.methods[inspectionMethod].speedKmh : Infinity), locale) })}</span>
     </div>}
     {draft && draftQuote && <DrawControls game={game} draft={draft} quote={draftQuote} preview={hoverQuote}
-      choose={chooseDraftLine} commit={commitLine} cancel={cancelDraft} smooth={smooth} toggleControl={toggleControl} changeMethod={draftMethod}/>}
+      choose={chooseDraftLine} commit={commitLine} cancel={cancelDraft} smooth={smooth} toggleControl={toggleControl}
+      setPlacement={setDraftPlacement} changeMethod={draftMethod}/>}
     {selected?.type === 'train' && trains.filter(({ train }) => train.id === selected.id).map(({ train, point }) =>
       <div key={train.id} className="map-train-label" style={{ left: (point.x - left) * scale, top: (point.y - top) * scale }}>{trainCode(train)}</div>)}
   </div>

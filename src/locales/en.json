@@ -534,10 +534,13 @@
       "elevated": "Elevated",
       "atGrade": "At grade"
     },
-    "addDraftStation": "Add a station to the plan",
-    "placeDraftStation": "Click to place a station.",
-    "drawStart": "Click the map to start an alignment. Shift-click to place a station.",
-    "drawNext": "Click to extend the alignment. Shift-click or use the station button to add stops.",
+    "placementMode": "Drawing mode",
+    "addDraftStation": "Add stations",
+    "placeDraftStation": "Click the map to add a station.",
+    "placeTrackControls": "Track control points",
+    "placeTrackControlHint": "Click to shape the track. Shift-click to add a station.",
+    "buildTrackOnly": "Build track only",
+    "addStationsToTrack": "Add stations to this track",
     "stationHint": "Click on land to place a station, or select a track to insert a stop.",
     "confirmConstruction": "Confirm construction",
     "confirmCost": "Construction costs {{cost}}. Remaining budget {{balance}}.",
@@ -592,7 +595,7 @@
       "ferry": "Ferry"
     },
     "helpIntro": "Survey Hong Kong Island and Kowloon. Draw an alignment from any point in the buildable area, then add stations where you choose.",
-    "helpEngineering": "Each ordinary click sets a control point. Shift-click adds a station. Underground alignments can pass under Victoria Harbour. The estimate lists site work, track, station and tunnel costs.",
+    "helpEngineering": "Click the map to add stations when drawing a new line. Select Track control points to shape the route or build track first. Shift-click can add a station in either mode. Underground tracks can cross Victoria Harbour.",
     "attribution": "© HKSAR Government · CSDI",
     "legend": {
       "population": "Residents per 250 m cell",
