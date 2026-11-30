@@ -10,22 +10,23 @@ import { canAfford, trainRefund } from '../engine/economy.ts'
 import { distance } from '../engine/geometry.ts'
 import { existingMtrStationAt, HONG_KONG, surfaceAt } from '../engine/hongKong.ts'
 import { stationGap, stationPreview, stationSiteError } from '../engine/network.ts'
-import { quoteInsertion, quoteLine, roundPoint } from '../engine/planning.ts'
+import { branchStart, quoteInsertion, roundPoint } from '../engine/planning.ts'
 import { clearGame, loadGame, saveGame, saveSettings } from '../engine/save.ts'
 import type { Settings } from '../engine/save.ts'
 import { advanceGame, newGame, TICK } from '../engine/simulation.ts'
 import { applyClockSnapshot } from '../engine/simulationMessages.ts'
 import type { SimulationRequest, SimulationResponse } from '../engine/simulationMessages.ts'
+import { lineStationIds } from '../engine/services.ts'
 import { buildStationNetwork } from '../engine/stations.ts'
-import type { GameState, Line, Mode, Speed, Station, TrackMethod } from '../engine/types.ts'
+import type { GameState, Line, LineBranch, Mode, Speed, Station, TrackMethod } from '../engine/types.ts'
 import { CityMap } from './CityMap.tsx'
 import { Footer, Header, Indicators, ModeMenu, Tools } from './Chrome.tsx'
 import { ConfirmDialog, HelpDialog, SettingsDialog } from './Dialogs.tsx'
 import { gameMoney, stationLabel } from './format.ts'
 import { PerformancePanel } from './PerformancePanel.tsx'
 import type { PerformanceStats } from './performanceStats.ts'
-import { addGeometryControl, appendDraftStop, appendHongKongStop, availableLineColor, draftDesign, editControl, extensionChoices, makeDraft,
-  moveDraftStation, placesHongKongStation, replaceDraftStop, smoothDraft } from './interaction.ts'
+import { addGeometryControl, appendDraftStop, appendHongKongStop, availableLineColor, closeDraft, draftDesign, editControl, extensionChoices,
+  loopTarget, makeBranchDraft, makeDraft, moveDraftStation, placesHongKongStation, quoteDraft, replaceDraftStop, smoothDraft } from './interaction.ts'
 import type { LineDraft, MapTarget, Selection, Tool } from './interaction.ts'
 import { AnalyticsPanel, DistrictPanel, InsertionPanel, LineEditor, LinePanel, NetworkOverview, SharedTrackPanel, StationPanel, TrainPanel } from './Panels.tsx'
 
@@ -67,13 +68,13 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   const reachedMilestones = useRef(game.milestones.length)
   const performanceStats = useRef<PerformanceStats>({})
 
-  const activeLines = game.trains.filter((train) => train.active).map((train) => train.lineId).join('|')
+  const activeLines = game.trains.filter((train) => train.active).map((train) => train.routeId ?? train.lineId).join('|')
   const reach = useMemo(() => networkReach(game), [game.stations, activeLines, game.revision])
   const stationNetwork = useMemo(() => buildStationNetwork(game.stations, game.lines), [game.stations, game.revision])
   const metrics = gameMetrics(game, reach, stationNetwork)
   const defaultLine = Math.max(0, ...game.lines.map((line) => line.number)) + 1
   const editedLine = draft && game.lines.find((line) => line.id === draft.id)
-  const draftQuote = useMemo(() => draft && quoteLine(game, draftDesign(game, draft), editedLine), [game, draft, editedLine])
+  const draftQuote = useMemo(() => draft && quoteDraft(game, draft, editedLine), [game, draft, editedLine])
 
   function replaceGame(next: GameState) {
     current.current = next
@@ -245,14 +246,14 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     setDraft(next)
   }
 
-  function beginLine(line?: Line) {
+  function beginLine(line?: Line, branch?: LineBranch) {
     if (!playing) return
     draftUndo.current = []
     draftRedo.current = []
     if (speed) setSpeed(0)
     nextDraftId.current = 0
     setInsertion(undefined)
-    editDraft(makeDraft(current.current, line), false)
+    editDraft(branch ? makeBranchDraft(current.current, line, branch) : makeDraft(current.current, line), false)
     setTool('line')
     setTab('network')
   }
@@ -271,9 +272,23 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   function chooseDraftLine(id: string) {
     const active = draftCurrent.current
     if (!active || active.kind !== 'draw') return
+    if (active.branch) {
+      const owner = current.current.lines.find((line) => line.id === id)
+      editDraft(makeBranchDraft(current.current, owner))
+      if (owner?.circular) setNotice({ key: 'error.loopNoBranch', error: true })
+      return
+    }
     const line = extensionChoices(current.current, active.anchor).find((entry) => entry.id === id)
     editDraft({ ...active, id: line?.id, name: line?.name ?? '', circular: false,
       color: line?.color ?? availableLineColor(current.current), automaticName: line ? line.automaticName : true })
+  }
+
+  function changeBuildType(branch: boolean) {
+    const active = draftCurrent.current
+    if (!active || Boolean(active.branch) === branch) return
+    const game = current.current
+    const line = branch && selection?.type === 'line' ? game.lines.find((entry) => entry.id === selection.id) : undefined
+    editDraft(branch ? makeBranchDraft(game, line || undefined) : makeDraft(game))
   }
 
   function offerExistingStation(station: Station, use: () => void, create: () => void, inspect = false) {
@@ -285,8 +300,25 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
 
   function addStop(id: string, point?: MapTarget['point'], tolerance = 0, skipStationOffer = false) {
     const active = draftCurrent.current
-    if (!active || active.stops.includes(id)) return
+    if (!active) return
     const state = current.current
+    const owner = state.lines.find((line) => line.id === active.id)
+    if (active.branch && (!active.turnout || active.relocatingTurnout)) return
+    if (!point && id === loopTarget(state, active)) {
+      if (owner?.branches?.length) setNotice({ key: 'error.branchedNoLoop', error: true })
+      else editDraft(closeDraft(active, id))
+      return
+    }
+    if (active.stops.includes(id)) return
+    if (active.circular && active.insertion === undefined && active.replacement === undefined) {
+      setNotice({ key: 'topology.loopClosed', error: true })
+      return
+    }
+    if (active.branch && owner && lineStationIds(owner).includes(id) &&
+      !owner.branches?.find((branch) => branch.id === active.branchId)?.stops.includes(id)) {
+      setNotice({ key: 'error.branchCycle', error: true })
+      return
+    }
     if (active.kind === 'draw' && active.id && state.lines.find((line) => line.id === active.id)?.stops.includes(id)) {
       setNotice({ key: 'error.invalidStops', error: true })
       return
@@ -298,7 +330,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
       const candidate = next.proposed[id]
       const match = !skipStationOffer && !stationSiteError(city, point) && candidate && !stationSiteError(city, candidate) &&
         existingMtrStationAt(candidate, state.stations.filter((station) => !active.stops.includes(station.id) &&
-          !state.lines.find((line) => line.id === active.id)?.stops.includes(station.id)))
+          !(owner && lineStationIds(owner).includes(station.id))))
       if (match) {
         offerExistingStation(match, () => addStop(match.id), () => addStop(id, point, tolerance, true))
         return
@@ -307,7 +339,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
         ?? stationPreview(city, state, roundPoint(next.proposed[id]), undefined, active.method).error
       if (siteError) { setNotice({ key: 'error.' + siteError, error: true }); return }
     }
-    if (active.kind === 'draw' && !active.stops.length && !point && !active.pending.length) {
+    if (!active.branch && active.kind === 'draw' && !active.stops.length && !point && !active.pending.length) {
       next = { ...next, anchor: id }
     }
     editDraft(next)
@@ -316,7 +348,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   function setDraftMethod(method: TrackMethod) {
     const active = draftCurrent.current
     if (!active) return
-    const last = active.stops.at(-1), before = active.stops.at(-2)
+    const last = active.stops.at(-1), before = active.stops.at(-2) ?? (active.branch ? branchStart : undefined)
     if (active.kind !== 'draw' || active.pending.length || !last || !before) {
       editDraft({ ...active, method })
       return
@@ -330,11 +362,14 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   function commitLine() {
     const editing = draftCurrent.current
     if (!editing) return
-    if ((!current.current.hongKong && editing.pending.length) || editing.control) {
+    if (((!current.current.hongKong || editing.branch) && editing.pending.length) || editing.control || editing.relocatingTurnout) {
       setNotice({ key: editing.control ? 'engineering.moveControl' : 'engineering.finishControl', error: true })
       return
     }
-    const result = action({ type: 'saveLine', id: editing.id, design: draftDesign(current.current, editing) }, 'notice.lineBuilt')
+    if (editing.branch && (!editing.id || !editing.turnout)) return
+    const result = editing.branch ?
+      action({ type: 'saveBranch', id: editing.id!, branchId: editing.branchId, location: editing.turnout!, design: editing }, 'topology.branchBuilt') :
+      action({ type: 'saveLine', id: editing.id, design: draftDesign(current.current, editing) }, 'notice.lineBuilt')
     if (result?.id) {
       cancel()
       setSelection({ type: 'line', id: result.id })
@@ -396,6 +431,14 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
       const active = draftCurrent.current
       if (!active) return
       const placingStation = city.hongKong && placesHongKongStation(active, target.shift)
+      if (active.branch && (!active.turnout || active.relocatingTurnout)) {
+        const hit = target.turnout
+        const owner = state.lines.find((line) => line.id === (hit?.lineId ?? active.id))
+        if (owner?.circular) { setNotice({ key: 'error.loopNoBranch', error: true }); return }
+        if (!hit || !owner) { setNotice({ key: 'error.turnoutMissing', error: true }); return }
+        editDraft({ ...active, id: owner.id, name: owner.name, color: owner.color, turnout: hit.location, relocatingTurnout: false })
+        return
+      }
       if (target.draggedStation) {
         const error = stationSiteError(city, target.point) ?? stationSiteError(city, roundPoint(target.point))
         if (error) { setNotice({ key: 'error.' + error, error: true }); return }
@@ -407,13 +450,18 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
       } else if (target.control && !target.shift && !placingStation) {
         editDraft({ ...active, control: target.control }, false)
       } else if (city.hongKong) {
+        if (target.selection?.type === 'station' && target.selection.id === loopTarget(state, active)) {
+          addStop(target.selection.id)
+          return
+        }
         if (placingStation) {
           if (target.selection?.type === 'station') addStop(target.selection.id)
           else addStop('draft-' + nextDraftId.current++, target.point, target.surveyTolerance)
         } else if (target.selection?.type === 'station' && active.stops.includes(target.selection.id)) {
           return
         } else if (surfaceAt(target.point) === 'outside') setNotice({ key: 'error.outsideArea', error: true })
-        else if (active.kind === 'edit' && active.insertion === undefined && active.stops.length >= 2 && !active.alignmentEnds?.head && !active.alignmentEnds?.tail) {
+        else if (active.kind === 'edit' && active.insertion === undefined && active.stops.length >= (active.branch ? 1 : 2) &&
+          !active.alignmentEnds?.head && !active.alignmentEnds?.tail) {
           editDraft(addGeometryControl(state, active, target.point))
         } else {
           const previous = active.pending.at(-1)
@@ -571,6 +619,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
           draft={draft} draftQuote={draftQuote} insertionPoint={insertion?.point}
           clickMap={clickMap} addStop={addStop} stationMethod={stationMethod} setStationMethod={setStationMethod}
           chooseDraftLine={chooseDraftLine} commitLine={commitLine} cancelDraft={cancel} smooth={smooth}
+          changeBuildType={changeBuildType}
           draftMethod={setDraftMethod}
           setDraftPlacement={(placingStation) => {
             const active = draftCurrent.current
@@ -615,6 +664,9 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
               })}/>
             : line ? <LinePanel key={line.id} game={game} line={line} playing={playing} back={back} station={selectStation}
               addStation={() => changeTool('station')}
+              editBranch={(branch) => beginLine(line, branch)}
+              removeBranch={(branch) => setConfirmation({ title: t('topology.removeBranch'), body: t('topology.removeBranchBody'),
+                destructive: true, action: () => { act({ type: 'removeBranch', id: line.id, branchId: branch.id }) } })}
               removeSection={(index) => setConfirmation({ title: t('hk.removeSection'), body: t('hk.removeSectionBody'), destructive: true,
                 action: () => { const result = action({ type: 'removeSection', id: line.id, index }); if (result && !result.id) back() } })}
               edit={() => beginLine(line)} act={act} pickTrain={selectTrain} remove={() => setConfirmation({

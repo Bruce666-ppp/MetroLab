@@ -3,6 +3,7 @@ import { HKD, netOperating } from './economy.ts'
 import { cityCoverage, getDistrictAccess, lineLength, servedStationIds, stationCapacity, trainLoad, waitingAt } from './network.ts'
 import { alignmentMetrics, allTrack, legacyRestricted } from './alignment.ts'
 import { DWELL, TRAIN_SPEED } from './network.ts'
+import { lineRoutes } from './services.ts'
 import { buildStationNetwork } from './stations.ts'
 import { curveSpeedKmh, ENGINEERING, trackLength, trackProfile } from './track.ts'
 import type { City, GameState, Line } from './types.ts'
@@ -45,22 +46,29 @@ export function lineDetails(game: GameState, line: Line) {
   const { length: distance, radius } = alignmentMetrics(allTrack(line))
   const trains = game.trains.filter((train) => train.lineId === line.id)
   const fleet = line.suspended ? [] : trains.filter((train) => train.active)
-  const duration = (direction: 1 | -1) => line.track.reduce((sum, section) => {
-    const travel = fleet.length ? fleet.reduce((total, train) => total + trackProfile(section, train.speed, direction).duration, 0) / fleet.length :
-      trackProfile(section, TRAIN_SPEED, direction).duration
-    return sum + travel + DWELL
-  }, 0)
-  const travel = duration(1)
-  const cycle = travel + (line.circular ? 0 : duration(-1))
-  const interval = fleet.length ? Math.max(line.headway, cycle / fleet.length) : undefined
-  const capacity = interval === undefined ? undefined :
-    60 * (fleet.reduce((sum, train) => sum + train.capacity, 0) / fleet.length) / interval
+  const services = lineRoutes(line).flatMap((route) => (route.circular ? [1, -1] as const : [1] as const).map((direction) => {
+    const assigned = fleet.filter((train) => train.routeId === route.id && (!route.circular || train.direction === direction))
+    const duration = (travelDirection: 1 | -1) => route.track.reduce((sum, section) => {
+      const travel = assigned.length ? assigned.reduce((total, train) => total +
+        trackProfile(section, train.speed, travelDirection).duration, 0) / assigned.length :
+        trackProfile(section, TRAIN_SPEED, travelDirection).duration
+      return sum + travel + DWELL
+    }, 0)
+    const travel = duration(direction)
+    const cycle = travel + (route.circular ? 0 : duration(-1))
+    const interval = assigned.length ? Math.max(line.headway, cycle / assigned.length) : undefined
+    const capacity = interval === undefined ? undefined :
+      60 * (assigned.reduce((sum, train) => sum + train.capacity, 0) / assigned.length) / interval
+    return { routeId: route.id, direction, travel, cycle, interval, capacity }
+  }))
+  const { travel, cycle, interval, capacity } = line.circular ?
+    services.find((entry) => entry.interval !== undefined) ?? services[0] : services[0]
   const legacy = legacyRestricted(line, !!game.hongKong)
-  const maxSpeed = Math.min(ENGINEERING.designSpeedKmh, ...line.track.flatMap((section) => section.pieces.map((piece) => {
+  const maxSpeed = Math.min(ENGINEERING.designSpeedKmh, ...allTrack(line).flatMap((section) => section.pieces.map((piece) => {
     const method = piece.method ?? section.method
     return method ? HKD.methods[method].speedKmh : Infinity
   })))
-  return { distance, trains, active: fleet.length, radius: legacy ? 0 : radius,
+  return { distance, trains, services, active: fleet.length, radius: legacy ? 0 : radius,
     limit: legacy ? undefined : Math.min(curveSpeedKmh(radius), maxSpeed), designSpeed: ENGINEERING.designSpeedKmh, travel, cycle,
     interval, waiting: interval === undefined ? undefined : .5 * interval, capacity, legacy }
 }

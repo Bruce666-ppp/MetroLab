@@ -141,9 +141,9 @@ export function processPassengers(game: GameState) {
   })
 }
 
-export function withdrawLineTrips(game: GameState, affected: Set<string>) {
+export function withdrawLineTrips(game: GameState, affected: Set<string>, matches: (leg: PassengerGroup['legs'][number]) => boolean = () => true) {
   const keep = (group: PassengerGroup) => {
-    if (!group.legs.some((leg) => affected.has(leg.lineId))) return true
+    if (!group.legs.some((leg) => affected.has(leg.lineId) && matches(leg))) return true
     abandonTrip(game, group)
     return false
   }

@@ -8,6 +8,7 @@ import { applyAction } from '../src/engine/actions.ts'
 import { getCity } from '../src/engine/city.ts'
 import { stationSiteError } from '../src/engine/network.ts'
 import { newGame } from '../src/engine/simulation.ts'
+import { trackLength } from '../src/engine/track.ts'
 
 const executablePath = [process.env.METROLAB_CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium',
@@ -16,6 +17,7 @@ assert.ok(executablePath, 'Set METROLAB_CHROME to a Chromium executable.')
 const url = process.env.METROLAB_URL ?? 'http://127.0.0.1:4173/MetroLab/'
 const runFor = Number(process.env.METROLAB_PERF_RUN_SECONDS ?? 70) * 1000
 const requestedCounts = (process.env.METROLAB_PERF_COUNTS ?? '100,300,500').split(',').map(Number)
+const buildTopology = process.env.METROLAB_PERF_TOPOLOGY === '1'
 const viewport = { width: 1440, height: 900 }
 const map = (page) => page.getByTestId('city-map')
 const exact = (page, name) => page.getByRole('button', { name, exact: true })
@@ -51,6 +53,17 @@ function fixture(count) {
     make({ type: 'saveLine', design: { name, color, stops, circular: false, proposed } })
     const id = game.lines.at(-1).id
     for (let train = 0; train < 2; train++) make({ type: 'buyTrain', id })
+  }
+  if (buildTopology) {
+    const main = game.lines[0], section = main.track[2]
+    make({ type: 'saveBranch', id: main.id, location: { from: section.from, to: section.to, offset: trackLength(section.pieces) * .45 },
+      design: { name: main.name, color: main.color, stops: ['branch-stop'], proposed: { 'branch-stop': { x: 905, y: 909 } }, circular: false } })
+    make({ type: 'buyTrain', id: main.id })
+    make({ type: 'saveLine', design: { name: 'City loop', color: '#4053a6', stops: ['a', 'b', 'c', 'd'], circular: true,
+      proposed: { a: { x: 570, y: 890 }, b: { x: 790, y: 891 }, c: { x: 905, y: 960 }, d: { x: 719, y: 993 } } } })
+    const ring = game.lines.at(-1)
+    make({ type: 'buyTrain', id: ring.id })
+    make({ type: 'buyTrain', id: ring.id })
   }
   const city = getCity(game.cityId)
   const served = game.stations.length
@@ -211,7 +224,9 @@ try {
     for (let i = 0; i < 2; i++) await exact(page, 'Zoom in').click()
     await delay(750)
     const center = await worldScreen(page, [820, 930])
-    const suite = { stops: count, serviceStops: served, lines: game.lines.length, trains: game.trains.length, map: [] }
+    const suite = { stops: count, serviceStops: served, lines: game.lines.length, trains: game.trains.length,
+      ...(buildTopology ? { loops: game.lines.filter((line) => line.circular).length,
+        branches: game.lines.reduce((sum, line) => sum + (line.branches?.length ?? 0), 0) } : {}), map: [] }
     results.suites.push(suite)
     console.log('Stations: ' + count)
     const profile = count === Number(process.env.METROLAB_PERF_PROFILE_STATIONS ?? 500) && process.env.METROLAB_PERF_CPU_PROFILE

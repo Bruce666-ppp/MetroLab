@@ -2,6 +2,9 @@
 
 ## 2026-11-30
 
+- Added single-circuit loop construction with station snapping, two travel directions and the ability to reopen a loop by removing a section.
+- Added main-line branches with physical turnout nodes, dynamic tangent-consistent previews, separate building quotations and editable track.
+- Separated train assignments and passenger boarding by service route. Schema 6 saves branch topology and service assignments and imports schema 5 and earlier saves.
 - Batched and cached Hong Kong terrain, street and building rendering. Coalesced camera input by frame and culled railway geometry against the visible map.
 - Kept simulation geometry resident in the Worker and sent clock updates separately. Cached station labels and track measurements across view changes.
 - Added four graphics presets, a performance monitor and a reproducible browser benchmark.

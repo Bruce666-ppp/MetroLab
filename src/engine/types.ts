@@ -63,6 +63,27 @@ export interface Line {
   fare?: number
   builtCost?: number
   openEnds?: Partial<Record<'head' | 'tail', TrackSection>>
+  branches?: LineBranch[]
+  routeReleases?: Record<string, number>
+}
+
+export type LinePath = Pick<Line, 'stops' | 'track' | 'circular'>
+
+export interface LineBranch {
+  id: string
+  junction: string
+  direction: Direction
+  stops: string[]
+  track: TrackSection[]
+  /** The existing, oriented trunk between the upstream stop and a non-station junction. */
+  approach?: TrackSection
+  builtCost: number
+}
+
+export interface TurnoutLocation {
+  from: string
+  to: string
+  offset: number
 }
 
 export type TrackPiece = ({ kind: 'straight'; from: Point; to: Point }
@@ -89,6 +110,7 @@ export interface Leg {
   alight: string
   lineId: string
   direction: Direction
+  routeId?: string
 }
 
 export interface PassengerGroup {
@@ -111,6 +133,9 @@ export interface Train {
   operatingCost: number
   at: number
   direction: Direction
+  routeId?: string
+  /** A designated direction survives stopping an individual circular service. */
+  loopDirection?: Direction
   phase: 'dwell' | 'travel'
   remaining: number
   duration: number

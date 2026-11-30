@@ -58,4 +58,10 @@ Page JS heap fluctuated during both runs. Periodic release-build readings were 1
 
 Use `npm ci` and `npm run build`, then start `npm run preview`. Run `npm run test:performance` from another terminal. `METROLAB_URL` specifies the preview address, `METROLAB_CHROME` selects a Chromium executable and `METROLAB_PERF_OUTPUT` saves the JSON measurements. `METROLAB_PERF_COUNTS` selects station totals and `METROLAB_PERF_RUN_SECONDS` sets the sustained simulation window. `METROLAB_PERF_CPU_PROFILE` optionally writes a Chromium CPU profile of the 500-station drag.
 
+Set `METROLAB_PERF_TOPOLOGY=1` to run the same camera and simulation samples with a turnout, a branch service and a loop operating in both directions.
+
 Settings offers Low, Medium, High and Ultra. These presets control Canvas pixel density, image smoothing, roads, building detail, shaded faces, outlines and night lighting. The monitor refreshes independently of the map and simulation. Its Canvas counter measures drawing commands for the latest map update. A transform that reuses the cached surface can show zero commands. The object count covers buildings and railway geometry in the culling area. Page JS heap and Worker round-trip are available when the browser provides their underlying measurements.
+
+## Loop and branch regression
+
+The 500-station repeat used the same viewport and graphics preset with seven lines and 15 trains. The scenario included one branch and one loop. Dragging averaged 59.62 FPS with a mean frame interval of 16.77 ms and a longest interval of 33.3 ms. Rapid zoom averaged 60.00 FPS with a mean interval of 16.67 ms and a longest interval of 19.6 ms. Both camera samples reported zero Canvas surface rebuilds. The six plan and 2.5D switches averaged 54.50 FPS, and the station edit averaged 60.00 FPS.

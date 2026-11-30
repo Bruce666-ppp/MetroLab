@@ -69,13 +69,16 @@ function sectionsByArea<T extends { section: TrackSection }>(entries: T[]) {
 }
 
 export function trackMapIndex(lines: Line[]) {
-  const area = sectionsByArea(lines.flatMap((line) => allTrack(line).map((section) => ({
-    lineId: line.id, index: line.track.indexOf(section), section, end: openEndOf(section),
-  }))))
-  return (point: Point, tolerance: number) => {
+  const area = sectionsByArea(lines.flatMap((line) => allTrack(line).map((section) => {
+    const index = line.track.indexOf(section)
+    const branch = index < 0 ? line.branches?.find((candidate) => candidate.track.includes(section)) : undefined
+    return { lineId: line.id, index: branch ? branch.track.indexOf(section) : index, section, branchId: branch?.id, end: openEndOf(section) }
+  })))
+  return (point: Point, tolerance: number, trunk?: { lineId?: string }) => {
     const best = new Map<string, TrackHit>()
     const box = { left: point.x - tolerance, right: point.x + tolerance, top: point.y - tolerance, bottom: point.y + tolerance }
     for (const entry of area(box)) {
+      if (trunk && (entry.branchId || entry.end || trunk.lineId && trunk.lineId !== entry.lineId)) continue
       const hit = nearestOnTrack(entry.section.pieces, point)
       if (hit && hit.distance <= tolerance && hit.distance < (best.get(entry.lineId)?.distance ?? Infinity)) {
         best.set(entry.lineId, { ...entry, ...hit })

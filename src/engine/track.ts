@@ -12,6 +12,8 @@ export const ENGINEERING = Object.freeze({
   acceleration: 0.7,
   braking: 0.85,
   radiusTolerance: 0.000001,
+  turnoutMinimumLeadMeters: 60,
+  turnoutMaximumAngle: 55,
 })
 
 const epsilon = 1e-7
@@ -109,7 +111,23 @@ export function pieceLength(piece: TrackPiece) {
 }
 
 export const trackLength = (pieces: TrackPiece[]) => pieces.reduce((length, piece) => length + pieceLength(piece), 0)
-export const allTrack = (line: Line) => [line.openEnds?.head, ...line.track, line.openEnds?.tail].filter((entry): entry is TrackSection => Boolean(entry))
+export const mainTrack = (line: Line) => [line.openEnds?.head, ...line.track, line.openEnds?.tail].filter((entry): entry is TrackSection => Boolean(entry))
+export const allTrack = (line: Line) => line.branches?.length ?
+  mainTrack(line).concat(line.branches.flatMap((branch) => branch.track)) : mainTrack(line)
+
+export function trackFrame(pieces: TrackPiece[], offset: number, direction: Direction = 1) {
+  let left = offset
+  for (const [index, piece] of pieces.entries()) {
+    const length = pieceLength(piece)
+    if (left < length - epsilon || index === pieces.length - 1 || direction === -1 && left <= length + epsilon) {
+      const { x, y, angle } = pointOnPiece(piece, left / length)
+      const radians = angle * Math.PI / 180
+      return { point: { x, y }, tangent: { x: direction * Math.cos(radians), y: direction * Math.sin(radians) },
+        curvature: piece.kind === 'arc' ? direction * Math.sign(piece.sweep) / piece.radius : 0 }
+    }
+    left -= length
+  }
+}
 
 export function pointOnPiece(piece: TrackPiece, fraction: number) {
   const t = clamp(fraction, 0, 1)

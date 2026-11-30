@@ -6,7 +6,7 @@ import { DEMAND_INTERVAL, generateDemand, processPassengers } from './passengers
 import { operateTrains } from './trains.ts'
 import type { GameState, Mode } from './types.ts'
 
-export const SAVE_VERSION = 5
+export const SAVE_VERSION = 6
 export const TICK = 0.25
 
 export const blankOperations = () => ({ lineActivity: {}, od: {}, alternatives: { walk: 0, bus: 0, ferry: 0 } })

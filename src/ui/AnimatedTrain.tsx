@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useRef } from 'react'
 import { sectionAt } from '../engine/alignment.ts'
+import { routeFor } from '../engine/services.ts'
 import { trainPosition } from '../engine/trains.ts'
 import type { Line, Station, TrackSection, Train } from '../engine/types.ts'
 
@@ -8,7 +9,7 @@ export const AnimatedTrain = memo(function AnimatedTrain({ train, line, station,
 }) {
   const glyph = useRef<SVGGElement>(null)
   const previous = useRef<{ section?: TrackSection; direction: Train['direction']; progress: number }>(undefined)
-  const section = train.phase === 'travel' ? sectionAt(line, train.at, train.direction) : undefined
+  const section = train.phase === 'travel' ? sectionAt(routeFor(line, train.routeId)!, train.at, train.direction) : undefined
   const progress = section ? 1 - train.remaining / train.duration : 0
 
   useLayoutEffect(() => {

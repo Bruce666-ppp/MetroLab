@@ -4,7 +4,8 @@ import { blankTotals, HKD, trackMethods } from './economy.ts'
 import { distance } from './geometry.ts'
 import { HONG_KONG } from './hongKong.ts'
 import { pairsOf } from './network.ts'
-import { resolveRails, synchronizeRails } from './rails.ts'
+import { refreshBranches, resolveRails, synchronizeRails } from './rails.ts'
+import { routeFor } from './services.ts'
 import { blankOperations, SAVE_VERSION } from './simulation.ts'
 import { pieceLength, pointOnPiece } from './track.ts'
 import type { GameState, Layer, Point, TrackSection } from './types.ts'
@@ -103,6 +104,12 @@ function validGame(game: GameState, requireTrack: boolean) {
       new Set(line.stops).size === line.stops.length && line.stops.every((id) => stationIds.has(id)) &&
       typeof line.name === 'string' && /^#[a-f\d]{6}$/i.test(line.color) && Number.isFinite(line.releaseAt) &&
       Number.isFinite(line.headway) && line.headway > 0 &&
+      (!line.routeReleases || Object.values(line.routeReleases).every(Number.isFinite)) &&
+      (line.branches === undefined || Array.isArray(line.branches) && (!line.branches.length || hongKong && !line.circular) &&
+        new Set(line.branches.map((branch) => branch?.id)).size === line.branches.length && line.branches.every((branch) =>
+          branch && /^branch-\d+$/.test(branch.id) && typeof branch.junction === 'string' &&
+          (branch.direction === 1 || branch.direction === -1) && Number.isFinite(branch.builtCost) && branch.builtCost >= 0 &&
+          Array.isArray(branch.stops) && branch.stops.length > 0 && branch.stops.every((id) => stationIds.has(id)))) &&
       (!hongKong || line.fare === undefined || Number.isInteger(line.fare) && line.fare >= HKD.minimumFare && line.fare <= HKD.maximumFare)) &&
     (!requireTrack || game.lines.every((line) => {
       const pairs = pairsOf(line.stops, line.circular)
@@ -114,11 +121,21 @@ function validGame(game: GameState, requireTrack: boolean) {
         Array.isArray(line.track) && line.track.length === pairs.length && line.track.every((section, index) => {
         const [from, to] = pairs[index]
         return validSection(section, from, to, stationIds.get(from)!.position, stationIds.get(to)!.position)
-      })
+      }) && (line.branches?.every((branch) => Array.isArray(branch.track) && branch.track.length === branch.stops.length &&
+        branch.track.every((section, index) => {
+          const from = branch.stops[index - 1] ?? branch.junction, to = branch.stops[index]
+          return validSection(section, from, to, stationIds.get(from)?.position, stationIds.get(to)!.position)
+        })) ?? true)
     })) &&
-    game.trains.every((train) => knownLines.has(train.lineId) && Number.isInteger(train.at) && train.at >= 0 &&
-      knownLines.get(train.lineId)!.stops.length >= 2 && train.at < knownLines.get(train.lineId)!.stops.length && train.capacity > 0 && train.speed > 0 &&
-      Array.isArray(train.loads) && Number.isFinite(train.duration) && Number.isFinite(train.remaining))
+    game.trains.every((train) => {
+      const line = knownLines.get(train.lineId)
+      const branch = train.routeId && line?.branches?.find((entry) => entry.id === train.routeId)
+      return line && (!train.routeId || branch) && Number.isInteger(train.at) && train.at >= 0 &&
+        line.stops.length >= 2 && train.at < line.stops.length + (branch ? branch.stops.length : 0) &&
+        (train.direction === 1 || train.direction === -1) &&
+        (train.loopDirection === undefined || line.circular && (train.loopDirection === 1 || train.loopDirection === -1)) &&
+        train.capacity > 0 && train.speed > 0 && Array.isArray(train.loads) && Number.isFinite(train.duration) && Number.isFinite(train.remaining)
+    })
 }
 
 function restoreRails(game: GameState) {
@@ -133,6 +150,11 @@ function restoreRails(game: GameState) {
     const track = line.track.map(restore)
     if (track.some((section) => !section)) return false
     line.track = track as TrackSection[]
+    for (const branch of line.branches ?? []) {
+      const sections = branch.track.map(restore)
+      if (sections.some((section) => !section)) return false
+      branch.track = sections as TrackSection[]
+    }
     for (const side of ['head', 'tail'] as const) {
       const section = line.openEnds?.[side]
       if (!section) continue
@@ -141,7 +163,10 @@ function restoreRails(game: GameState) {
       line.openEnds![side] = restored
     }
   }
-  return validGame(game, true)
+  return refreshBranches(game) && validGame(game, true) && game.trains.every((train) => {
+    const line = game.lines.find((entry) => entry.id === train.lineId)!
+    return train.at < routeFor(line, train.routeId)!.stops.length
+  })
 }
 
 export function loadGame(storage: StorageIO): SaveSlot | undefined {
@@ -163,7 +188,7 @@ export function loadGame(storage: StorageIO): SaveSlot | undefined {
       game.version = 4
     }
     if (slot.game.version === 3) slot.game.version = 4
-    if ((slot.game.version !== 4 && slot.game.version !== SAVE_VERSION) || !validGame(slot.game, true)) return undefined
+    if (![4, 5, SAVE_VERSION].includes(slot.game.version) || !validGame(slot.game, true)) return undefined
     slot.game.stationActivity ??= {}
     if (slot.game.cityId === HONG_KONG) {
       const game = slot.game as GameState

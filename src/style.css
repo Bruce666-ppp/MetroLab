@@ -580,6 +580,8 @@ kbd { font-family: var(--mono); font-size: .76rem; border-radius: 4px; border: 1
   box-shadow: 0 5px 18px #173a3324;
 }
 .draw-controls.invalid { border-top-color: #c05245; }
+.draw-mode-selectors { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; }
+.branch-owner-label { display: flex; align-items: center; gap: 8px; }
 .draw-controls-heading, .draw-title, .draw-line-name, .draw-buttons {
   display: flex;
   align-items: center;
@@ -590,7 +592,7 @@ kbd { font-family: var(--mono); font-size: .76rem; border-radius: 4px; border: 1
 .draw-title strong { display: block; font-size: .88rem; line-height: 1.13; }
 .draw-line-name { font-size: .74rem; line-height: 1.2; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
 .draw-line-name i { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; }
-.draw-controls-heading select {
+.draw-controls-heading select, .draw-mode-selectors > select {
   padding: 5px 26px 5px 7px;
   max-width: 36%;
   border: 1px solid #cddecf;
@@ -598,6 +600,7 @@ kbd { font-family: var(--mono); font-size: .76rem; border-radius: 4px; border: 1
   background-color: #fafcf5;
   font-size: .76rem;
 }
+.draw-mode-selectors > select { min-width: 0; max-width: 100%; }
 .draw-buttons { margin-left: auto; flex-shrink: 0; }
 .draw-buttons button { border: 1px solid #cbdccd; display: flex; align-items: center; gap: 5px; min-height: 32px;
   padding: 4px 8px; background: #f1f7ef; border-radius: 5px; color: #295d4e; font-size: .78rem; font-weight: 670; }

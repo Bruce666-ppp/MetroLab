@@ -4,6 +4,7 @@ import type { EngineeringError } from './economy.ts'
 import { distance, isWater, walkDistance } from './geometry.ts'
 import { hongKongStationSiteError, walkCells, walkingMinutes, walkRadius } from './hongKong.ts'
 import { ENGINEERING, kmhToUnitsPerMinute, trackLength } from './track.ts'
+import { routeFor } from './services.ts'
 import type { City, Direction, GameState, Line, Point, Station, TrackMethod } from './types.ts'
 
 export const LINE_COLORS = ['#2864d4', '#07865e', '#e47825', '#a552b7', '#ce4450', '#00879d', '#a16e14', '#4053a6']
@@ -23,13 +24,14 @@ export function pairsOf(stops: string[], circular: boolean): [string, string][] 
 
 export const pairKey = (a: string, b: string) => a < b ? a + '|' + b : b + '|' + a
 
-export function nextStop(line: Line, at: number, direction: Direction) {
+export function nextStop(line: Pick<Line, 'stops' | 'circular'>, at: number, direction: Direction) {
   const next = at + direction
   return line.circular ? (next + line.stops.length) % line.stops.length : next
 }
 
 export function lineLength(line: Line) {
   return line.track.reduce((total, section) => total + trackLength(section.pieces), 0) +
+    (line.branches?.reduce((sum, branch) => sum + branch.track.reduce((length, section) => length + trackLength(section.pieces), 0), 0) ?? 0) +
     trackLength(line.openEnds?.head?.pieces ?? []) + trackLength(line.openEnds?.tail?.pieces ?? [])
 }
 
@@ -84,8 +86,17 @@ export interface DistrictAccess {
 }
 
 export function servedStationIds(game: GameState) {
-  const activeLines = new Set(game.trains.filter((train) => train.active).map((train) => train.lineId))
-  return new Set(game.lines.filter((line) => activeLines.has(line.id) && !line.suspended).flatMap((line) => line.stops))
+  const routes = new Map<string, Set<string | undefined>>()
+  for (const train of game.trains) if (train.active) {
+    const existing = routes.get(train.lineId) ?? new Set()
+    existing.add(train.routeId)
+    routes.set(train.lineId, existing)
+  }
+  const served = new Set<string>()
+  for (const line of game.lines) if (!line.suspended) {
+    for (const routeId of routes.get(line.id) ?? []) routeFor(line, routeId)?.stops.forEach((station) => served.add(station))
+  }
+  return served
 }
 
 export const cellActivities = (cell: NonNullable<City['hongKong']>['cells'][number]) =>

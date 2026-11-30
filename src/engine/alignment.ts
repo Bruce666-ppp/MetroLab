@@ -2,7 +2,7 @@ import { distance, octilinear } from './geometry.ts'
 import { pairsOf, pairKey } from './network.ts'
 import { allTrack, biarc, minimumRadius, nearestOnTrack, pieceTangent, radiusStatus, reverseSection, stationTangent,
   tangentsAgree, trackLength, trackStraight } from './track.ts'
-import type { Direction, Line, LineDesign, Point, Station, TrackSection } from './types.ts'
+import type { Direction, Line, LineDesign, LinePath, Point, Station, TrackSection } from './types.ts'
 
 export const sectionKey = (from: string, to: string) => from + '|' + to
 export const headAnchor = '@head'
@@ -18,7 +18,7 @@ export function legacyTrack(stations: Station[], line: Pick<Line, 'stops' | 'cir
   })
 }
 
-export function sectionAt(line: Line, at: number, direction: Direction) {
+export function sectionAt(line: LinePath, at: number, direction: Direction) {
   const sectionIndex = direction === 1 ? at : at - 1
   return line.track[sectionIndex < 0 && line.circular ? line.track.length - 1 : sectionIndex]
 }
@@ -51,7 +51,7 @@ export function alignThrough(points: Point[], start?: Point, end?: Point) {
 }
 
 export function alignTrack(positions: Map<string, Point>, design: LineDesign, existing?: Line,
-  fixedTrack = new Map<string, TrackSection | undefined>()) {
+  fixedTrack = new Map<string, TrackSection | undefined>(), initialTangent?: Point) {
   const oldSections = new Map(existing?.track.map((part) => [pairKey(part.from, part.to), part]))
   const links = pairsOf(design.stops, design.circular).map(([from, to]) => {
     const match = oldSections.get(pairKey(from, to))
@@ -74,7 +74,8 @@ export function alignTrack(positions: Map<string, Point>, design: LineDesign, ex
     const before = previous(index)
     const after = next(index)
     const points = link.points
-    const start = before?.fixed ? pieceTangent(before.fixed.pieces.at(-1)!, true) : stationTangent(before?.points.at(-2), points[0], points[1])
+    const start = !before && initialTangent ? initialTangent :
+      before?.fixed ? pieceTangent(before.fixed.pieces.at(-1)!, true) : stationTangent(before?.points.at(-2), points[0], points[1])
     const end = after?.fixed ? pieceTangent(after.fixed.pieces[0]) : stationTangent(points.at(-2), points.at(-1)!, after?.points[1])
     const { pieces, invalid } = alignThrough(points, start, end)
     return { section: { from: link.from, to: link.to, controls: link.controls, pieces },
@@ -94,8 +95,10 @@ export function trackHits(lines: Line[], point: Point, tolerance: number) {
   return lines.flatMap((line) => {
     const hits = allTrack(line).flatMap((section) => {
       const index = line.track.indexOf(section)
+      const branch = index < 0 ? line.branches?.find((entry) => entry.track.includes(section)) : undefined
       const hit = nearestOnTrack(section.pieces, point)
-      return hit && hit.distance <= tolerance ? [{ ...hit, lineId: line.id, index, section, end: openEndOf(section) }] : []
+      return hit && hit.distance <= tolerance ? [{ ...hit, lineId: line.id,
+        index: branch ? branch.track.indexOf(section) : index, section, branchId: branch?.id, end: openEndOf(section) }] : []
     })
     hits.sort((a, b) => a.distance - b.distance)
     return hits.length ? [hits[0]] : []

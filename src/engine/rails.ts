@@ -1,6 +1,7 @@
 import { distance } from './geometry.ts'
-import { allTrack, nearestOnTrack, reverseRailPath, reverseSection, splitTrack, trackLength } from './track.ts'
-import type { Direction, GameState, Line, Point, RailReference, TrackSection } from './types.ts'
+import { lineRoutes } from './services.ts'
+import { allTrack, ENGINEERING, minimumRadius, nearestOnTrack, pieceTangent, reverseRailPath, reverseSection, splitTrack, tangentsAgree, trackLength } from './track.ts'
+import type { Direction, GameState, Line, LineBranch, LinePath, Point, RailReference, TrackSection } from './types.ts'
 
 export const railPathKey = (path: RailReference[]) => path.map(({ id, direction }) => id + ':' + direction).join(',')
 
@@ -43,12 +44,88 @@ export function synchronizeRails(game: GameState) {
   }
   for (const line of game.lines) {
     line.track = line.track.map(synchronize)
+    if (line.branches) line.branches = line.branches.map((branch) => ({ ...branch, track: branch.track.map(synchronize) }))
     for (const side of ['head', 'tail'] as const) {
       const section = line.openEnds?.[side]
       if (section) line.openEnds![side] = synchronize(section)
     }
   }
   for (const id of Object.keys(infrastructure)) if (!inUse.has(id)) delete infrastructure[id]
+}
+
+export function railNodes(infrastructure: Record<string, TrackSection>, path: RailReference[]) {
+  const nodes: string[] = []
+  for (const rail of path) {
+    const section = infrastructure[rail.id]
+    if (!section) return []
+    const [from, to] = rail.direction === 1 ? [section.from, section.to] : [section.to, section.from]
+    if (!nodes.length) nodes.push(from)
+    if (nodes.at(-1) !== from) return []
+    nodes.push(to)
+  }
+  return nodes
+}
+
+export function railNodeAt(infrastructure: Record<string, TrackSection>, section: TrackSection, offset: number) {
+  for (const ref of section.rails ?? []) {
+    const rail = infrastructure[ref.id]
+    if (!rail) return
+    const length = trackLength(rail.pieces)
+    if (Math.abs(offset) < 1e-6) return ref.direction === 1 ? rail.from : rail.to
+    if (Math.abs(offset - length) < 1e-6) return ref.direction === 1 ? rail.to : rail.from
+    offset -= length
+    if (offset < 0) return
+  }
+}
+
+/** Resolves the allowable approach from the trunk and validates it against the first branch piece. */
+export function reconnectBranch(infrastructure: Record<string, TrackSection>, line: Line, branch: LineBranch) {
+  const forward = branch.direction === 1
+  const index = line.stops.indexOf(branch.junction)
+  const beginning = branch.track[0]?.pieces[0]
+  if (!beginning || line.circular) return
+  const radius = minimumRadius(branch.track.flatMap((section) => section.pieces))
+  if (radius !== null && radius < ENGINEERING.minimumRadius - ENGINEERING.radiusTolerance) return
+  let incoming: TrackSection | undefined
+  let approach: TrackSection | undefined
+  if (index >= 0) {
+    const section = line.track[forward ? index - 1 : index]
+    incoming = section && (forward ? section : reverseSection(section))
+  } else {
+    for (const section of line.track) {
+      const path = section.rails ?? []
+      const at = railNodes(infrastructure, path).indexOf(branch.junction)
+      if (at <= 0 || at >= path.length) continue
+      const refs = forward ? path.slice(0, at) : reverseRailPath(path.slice(at))
+      incoming = approach = resolveRails(infrastructure, refs, forward ? section.from : section.to, branch.junction)
+      break
+    }
+  }
+  const end = incoming?.pieces.at(-1)
+  if (!end || distance(end.to, beginning.from) > 0.012 || !tangentsAgree(pieceTangent(end, true), pieceTangent(beginning))) return
+  return { ...branch, approach }
+}
+
+export function refreshBranches(game: GameState) {
+  const infrastructure = game.infrastructure ?? {}
+  for (const line of game.lines) {
+    if (!line.branches?.length) continue
+    const occupied = new Set(line.stops)
+    const trackNodes = new Set(railNodes(infrastructure, line.track.flatMap((section) => section.rails ?? [])))
+    const branches: LineBranch[] = []
+    for (const branch of line.branches) {
+      if (!branch.stops.length || branch.stops.some((id) => occupied.has(id)) || new Set(branch.stops).size !== branch.stops.length) return false
+      const connected = reconnectBranch(infrastructure, line, branch)
+      if (!connected) return false
+      const nodes = railNodes(infrastructure, branch.track.flatMap((section) => section.rails ?? []))
+      if (nodes[0] !== branch.junction || new Set(nodes).size !== nodes.length || nodes.slice(1).some((id) => trackNodes.has(id))) return false
+      branch.stops.forEach((id) => occupied.add(id))
+      nodes.slice(1).forEach((id) => trackNodes.add(id))
+      branches.push(connected)
+    }
+    line.branches = branches
+  }
+  return true
 }
 
 export function splitSectionAt(section: TrackSection, offset: number, node: string) {
@@ -83,6 +160,11 @@ export function splitRailPathAt(game: GameState, section: TrackSection, offset: 
         if (link.from === junction && junction !== '@head' && junction !== '@tail') link.from = node
         if (link.to === junction && junction !== '@head' && junction !== '@tail') link.to = node
       }
+      for (const line of game.lines) for (const branch of line.branches ?? []) {
+        if (branch.junction !== junction) continue
+        branch.junction = node
+        branch.track[0] = { ...branch.track[0], from: node }
+      }
       return { head: path.slice(0, index + 1), tail: path.slice(index + 1) }
     }
     const oriented = rail.direction === 1 ? physical : reverseSection(physical)
@@ -110,7 +192,7 @@ export function railUsers(lines: Line[]) {
   return uses
 }
 
-export function lineRailPath(game: GameState, line: Line, from: string, to: string, direction: Direction) {
+export function lineRailPath(game: GameState, line: LinePath, from: string, to: string, direction: Direction) {
   if (from === to || !game.infrastructure) return
   const forward = line.track.flatMap((section) => section.rails ?? [])
   const ordered = direction === 1 ? forward : reverseRailPath(forward)
@@ -137,12 +219,12 @@ export function railReuseOptions(game: GameState, from: string, to: string, excl
   const options = new Map<string, { key: string; path: RailReference[]; lines: Line[]; length: number }>()
   for (const line of game.lines) {
     if (line.id === exclude) continue
-    for (const direction of [1, -1] as const) {
-      const path = lineRailPath(game, line, from, to, direction)
+    for (const route of lineRoutes(line)) for (const direction of [1, -1] as const) {
+      const path = lineRailPath(game, route, from, to, direction)
       if (!path) continue
       const key = railPathKey(path)
       const other = options.get(key)
-      if (other) { other.lines.push(line); continue }
+      if (other) { if (!other.lines.includes(line)) other.lines.push(line); continue }
       const section = resolveRails(game.infrastructure, path, from, to)
       if (section) options.set(key, { key, path, lines: [line], length: trackLength(section.pieces) })
     }

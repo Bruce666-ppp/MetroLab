@@ -5,8 +5,6 @@ export type StationKind = 'standalone' | 'ordinary' | 'terminal' | 'shared' | 'i
 
 interface StationService {
   lineId: string
-  previous?: string
-  next?: string
   terminal: boolean
 }
 
@@ -25,19 +23,31 @@ export function buildStationNetwork(stations: Station[], lines: Line[]): Station
   const nodes = new Map<string, StationNode>(stations.map((station) => [station.id, {
     station, services: [], neighbors: new Map(), construction: 'built', kind: 'standalone', interchange: false,
   }]))
+  const link = (a: string, b: string, lineId: string) => {
+    const add = (from: string, to: string) => {
+      const node = nodes.get(from)
+      if (!node || !nodes.has(to) || from === to) return
+      const services = node.neighbors.get(to) ?? []
+      if (!services.includes(lineId)) services.push(lineId)
+      node.neighbors.set(to, services)
+    }
+    add(a, b)
+    add(b, a)
+  }
   for (const line of lines) {
     const { stops } = line
     for (const [index, id] of stops.entries()) {
       const node = nodes.get(id)
       if (!node) continue
-      const previous = stops[index - 1] ?? (line.circular ? stops.at(-1) : undefined)
       const next = stops[index + 1] ?? (line.circular ? stops[0] : undefined)
-      node.services.push({ lineId: line.id, previous, next, terminal: stops.length > 1 && (!previous || !next) })
-      for (const neighbor of previous === next ? [previous] : [previous, next]) {
-        if (!neighbor || neighbor === id || !nodes.has(neighbor)) continue
-        const services = node.neighbors.get(neighbor) ?? []
-        services.push(line.id)
-        node.neighbors.set(neighbor, services)
+      node.services.push({ lineId: line.id, terminal: !line.circular && stops.length > 1 && (index === 0 || !next) })
+      if (next) link(id, next, line.id)
+    }
+    for (const branch of line.branches ?? []) {
+      const origin = branch.approach?.from ?? branch.junction
+      for (const [index, id] of branch.stops.entries()) {
+        nodes.get(id)?.services.push({ lineId: line.id, terminal: index === branch.stops.length - 1 })
+        link(branch.stops[index - 1] ?? origin, id, line.id)
       }
     }
   }

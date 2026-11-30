@@ -4,8 +4,9 @@ import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { applyAction } from '../src/engine/actions.ts'
 import { exampleGame } from '../src/engine/example.ts'
-import { quoteLine } from '../src/engine/planning.ts'
+import { quoteBranch, quoteLine } from '../src/engine/planning.ts'
 import { newGame, SAVE_VERSION } from '../src/engine/simulation.ts'
+import { pointOnTrack, trackLength } from '../src/engine/track.ts'
 
 const executablePath = [process.env.METROLAB_CHROME,
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -253,7 +254,129 @@ async function verifyStationCulling() {
   await page.close()
 }
 
-try {
+async function verifyTopology() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' })
+  page.setDefaultTimeout(12000)
+  await open(page)
+  await page.getByRole('button', { name: /Sandbox mode/ }).click()
+  await ready(page)
+  const loop = [[570, 890], [790, 891], [905, 960], [719, 993]]
+  await exact(page, 'Draw line').click()
+  for (const point of loop) await clickMap(page, point)
+  await moveMap(page, loop[0])
+  await map(page).getByTestId('loop-snap').waitFor()
+  await dock(page).getByText('Close the line to form a loop.').waitFor()
+  await clickMap(page, loop[0])
+  assert.equal(await map(page).getByTestId('draft-station-name').count(), 4)
+  await exact(dock(page), 'Build alignment').click()
+  let saved = await save(page)
+  const ring = saved.lines[0]
+  assert.equal(ring.circular, true)
+  assert.equal(ring.stops.length, 4)
+  assert.equal(ring.track.at(-1).to, ring.stops[0])
+  const buy = () => page.getByRole('button', { name: /Buy a train/ }).click()
+  await buy()
+  await buy()
+  saved = await save(page)
+  assert.deepEqual(saved.trains.map((train) => train.loopDirection), [1, -1])
+  const positions = await map(page).getByTestId('map-train').evaluateAll((trains) =>
+    Object.fromEntries(trains.map((train) => [train.dataset.train, train.getAttribute('transform')])))
+  await exact(page, '4× speed').click()
+  await page.waitForFunction((previous) => [...document.querySelectorAll('[data-testid="map-train"]')].filter((train) =>
+    previous[train.dataset.train] && train.getAttribute('transform') !== previous[train.dataset.train]).length === 2, positions)
+  await exact(page, 'Pause').click()
+  await page.getByTestId('train-route').getByRole('option', { name: 'Clockwise', exact: true }).waitFor({ state: 'attached' })
+  await page.getByTestId('train-route').getByRole('option', { name: 'Counterclockwise', exact: true }).waitFor({ state: 'attached' })
+  await exact(page, 'Draw line').click()
+  await dock(page).getByTestId('construction-type').selectOption('branch')
+  await dock(page).getByTestId('branch-owner').selectOption(ring.id)
+  await dock(page).getByText('Loop lines do not support branches. Choose New line.').waitFor()
+  assert.ok(await exact(dock(page), 'Build branch').isDisabled())
+  await page.keyboard.press('Escape')
+
+  const corridor = [[642.7, 913.5], [785.4, 958.6], [981.8, 906.7]]
+  await exact(page, 'Draw line').click()
+  for (const point of corridor) await clickMap(page, point)
+  await exact(dock(page), 'Build alignment').click()
+  saved = await save(page)
+  const main = saved.lines[1], through = main.track[1]
+  const location = { from: through.from, to: through.to, offset: trackLength(through.pieces) * .45 }
+  const turnout = pointOnTrack(through.pieces, location.offset)
+  const turnoutPoint = [turnout.x, turnout.y]
+  await exact(page, 'Draw line').click()
+  await dock(page).getByTestId('construction-type').selectOption('branch')
+  await dock(page).getByTestId('branch-owner').selectOption(main.id)
+  await moveMap(page, turnoutPoint)
+  await map(page).getByTestId('turnout-snap').waitFor()
+  await clickMap(page, turnoutPoint)
+  const preview = page.getByTestId('turnout-preview')
+  await moveMap(page, [905, 909])
+  await dock(page).getByText('Speed restriction required on this branch.').waitFor()
+  const before = await map(page).getByTestId('planned-track').first().getAttribute('d')
+  assert.equal(await preview.getAttribute('data-direction'), '1')
+  const quote = quoteBranch(saved, main, { ...main, stops: ['new'], proposed: { new: { x: 905, y: 909 } } }, location)
+  assert.ok(Math.abs(Number(await preview.getAttribute('data-radius')) - quote.radius) < .5)
+  if (screenshots) {
+    await exact(page, 'Zoom in').click()
+    await exact(page, 'Zoom in').click()
+    await moveMap(page, [905, 909])
+    await dock(page).getByText('Speed restriction required on this branch.').waitFor()
+    await screenshot(page, 'hong-kong-turnout-preview')
+  }
+  await moveMap(page, [830, 937])
+  await preview.and(page.locator('[data-direction="-1"]')).waitFor()
+  assert.notEqual(await map(page).getByTestId('planned-track').first().getAttribute('d'), before)
+  await moveMap(page, [888, 976])
+  await dock(page).getByText(/turnout is too sharp/).waitFor()
+  assert.ok(await exact(dock(page), 'Build branch').isDisabled())
+  await clickMap(page, [905, 909])
+  await exact(dock(page), 'Build branch').click()
+  saved = await save(page)
+  const branch = saved.lines[1].branches[0]
+  assert.equal(saved.lines.length, 2)
+  assert.equal(saved.lines[1].color, main.color)
+  assert.equal(saved.lines[1].number, main.number)
+  assert.equal(saved.stations.length, 8)
+  const detail = page.getByTestId('branch-detail')
+  await detail.waitFor()
+  await page.getByTestId('train-route').selectOption(branch.id)
+  await buy()
+  assert.equal((await save(page)).trains.at(-1).routeId, branch.id)
+
+  await exact(detail, 'Edit branch').click()
+  await exact(page, 'Move turnout').click()
+  const newPoint = pointOnTrack(through.pieces, location.offset - 9)
+  await clickMap(page, [newPoint.x, newPoint.y])
+  assert.ok(await exact(dock(page), 'Save changes').isEnabled())
+  await exact(dock(page), 'Save changes').click()
+  const edited = await save(page)
+  assert.notEqual(edited.lines[1].branches[0].junction, branch.junction)
+  await exact(page, 'Undo').click()
+  assert.equal((await save(page)).lines[1].branches[0].junction, branch.junction)
+  await exact(page, 'Redo').click()
+  assert.deepEqual((await save(page)).lines[1].branches[0], edited.lines[1].branches[0])
+  await page.reload()
+  await page.getByRole('button', { name: /Continue game/ }).click()
+  await ready(page)
+  await page.getByTestId('committed-turnout').waitFor()
+  await page.locator('.inspector .entity-row').filter({ hasText: 'M2' }).first().click()
+  await exact(detail, 'Remove branch').click()
+  await exact(page.getByRole('dialog'), 'Confirm').click()
+  saved = await save(page)
+  assert.equal(saved.lines[1].branches.length, 0)
+  assert.equal(saved.stations.length, 8)
+  await page.locator('.inspector').getByRole('button', { name: 'Back', exact: true }).click()
+  await page.locator('.inspector .entity-row').filter({ hasText: 'M1' }).first().click()
+  await page.locator('summary').filter({ hasText: 'Remove track section' }).click()
+  await page.getByLabel('Track section', { exact: true }).selectOption(String(ring.track.length - 1))
+  await exact(page, 'Remove track section').click()
+  await exact(page.getByRole('dialog'), 'Confirm').click()
+  assert.equal((await save(page)).lines[0].circular, false)
+  await page.close()
+  console.log('Loop snapping, two directions, turnout previews, branch ownership, route assignments, edit history, save reload and removal passed.')
+}
+
+async function verifyExistingGame() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' })
   page.setDefaultTimeout(10000)
   await page.addInitScript(() => {
@@ -679,8 +802,13 @@ try {
 
   await verifyStationNetwork()
   await verifyStationCulling()
-  assert.deepEqual(errors, [])
   console.log('Plain-click station drawing in both languages, track-only construction and station insertion passed. Station entities, interchange snapping, culling, map modes, shared services, curve thresholds, edit history, operations, mobile layout and saves passed.')
+}
+
+try {
+  if (!process.argv.includes('--topology')) await verifyExistingGame()
+  await verifyTopology()
+  assert.deepEqual(errors, [])
 } catch (error) {
   const failedPage = browser.contexts().at(-1)?.pages().at(0)
   if (failedPage && screenshots) await screenshot(failedPage, 'smoke-failure').catch(() => {})

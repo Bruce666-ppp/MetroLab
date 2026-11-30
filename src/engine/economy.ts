@@ -2,6 +2,7 @@ import { isWater } from './geometry.ts'
 import { densityAt, elevationAt, HONG_KONG, surfaceAt } from './hongKong.ts'
 import { HKD } from './hongKongConfig.ts'
 import { railUsers } from './rails.ts'
+import { lineStationIds, routeFor } from './services.ts'
 import { allTrack, pieceLength, pointOnPiece } from './track.ts'
 import type { City, GameState, Point, Station, Totals, TrackMethod, TrackPiece, TrackSection } from './types.ts'
 
@@ -134,11 +135,16 @@ export function postExpense(game: GameState, amount: number, id?: string) {
 }
 
 function operateHongKong(game: GameState) {
-  const active = new Map<string, number>()
+  const active = new Map<string, Set<string>>()
   const lines = new Map(game.lines.map((line) => [line.id, line]))
   for (const train of game.trains) {
-    const running = train.active && !lines.get(train.lineId)?.suspended
-    if (running) active.set(train.lineId, 1 + (active.get(train.lineId) ?? 0))
+    const line = lines.get(train.lineId)
+    const running = train.active && line && !line.suspended
+    if (running) {
+      const stops = active.get(line.id) ?? new Set<string>()
+      routeFor(line, train.routeId)?.stops.forEach((id) => stops.add(id))
+      active.set(line.id, stops)
+    }
     postExpense(game, running ? HKD.crewMinute : HKD.idleTrainMinute, train.lineId)
   }
   const byStation = new Map<string, string[]>()
@@ -155,7 +161,7 @@ function operateHongKong(game: GameState) {
       sum + trackUpkeepMinute(section), 0)
     postExpense(game, Math.round(total + upkeep) - Math.round(total), line.id)
     total += upkeep
-    for (const id of line.stops) {
+    for (const id of lineStationIds(line)) {
       const entries = byStation.get(id) ?? []
       entries.push(line.id)
       byStation.set(id, entries)
@@ -163,7 +169,7 @@ function operateHongKong(game: GameState) {
   }
   for (const station of game.stations) {
     const entries = byStation.get(station.id) ?? []
-    const operating = entries.filter((id) => active.has(id))
+    const operating = entries.filter((id) => active.get(id)?.has(station.id))
     const amount = operating.length ? HKD.stationMinute * station.level + (station.interchange ? 36 : 0) : HKD.idleStationMinute
     const charging = operating.length ? operating : entries
     if (!charging.length) postExpense(game, amount)

@@ -1,9 +1,10 @@
 import { headAnchor, openEndOf, sectionKey } from '../engine/alignment.ts'
 import { distance, interpolate } from '../engine/geometry.ts'
 import { LINE_COLORS } from '../engine/network.ts'
-import { openEndPoints, quoteLine } from '../engine/planning.ts'
+import { branchLocation, branchStart, openEndPoints, quoteBranch, quoteLine } from '../engine/planning.ts'
+import type { LineQuote } from '../engine/planning.ts'
 import { nearestOnTrack, trackStraight } from '../engine/track.ts'
-import type { GameState, Line, LineDesign, Point, TrackMethod } from '../engine/types.ts'
+import type { GameState, Line, LineBranch, LineDesign, Point, TrackMethod, TurnoutLocation } from '../engine/types.ts'
 
 export type Tool = 'select' | 'station' | 'line' | 'move'
 export type Selection = { type: 'station' | 'line' | 'train' | 'district' | 'track'; id: string } | undefined
@@ -12,6 +13,10 @@ export interface ControlSelection { key: string; index: number }
 export interface LineDraft extends LineDesign {
   kind: 'draw' | 'edit'
   id?: string
+  branch?: true
+  branchId?: string
+  turnout?: TurnoutLocation
+  relocatingTurnout?: boolean
   anchor?: string
   insertion?: number
   replacement?: number
@@ -35,6 +40,7 @@ export type MapTarget = {
   draggedStation?: string
   draggedControl?: ControlSelection
   skipStationOffer?: boolean
+  turnout?: { lineId: string; location: TurnoutLocation }
 }
 
 export function availableLineColor(game: GameState) {
@@ -47,6 +53,7 @@ export function extensionChoices(game: GameState, station: string | undefined) {
 }
 
 export function draftDesign(game: GameState, draft: LineDraft): LineDesign {
+  if (draft.branch) return draft
   const existing = game.lines.find((line) => line.id === draft.id)
   if (!existing || draft.kind === 'edit') {
     if (!game.hongKong || !draft.pending.length) return draft
@@ -60,14 +67,34 @@ export function draftDesign(game: GameState, draft: LineDraft): LineDesign {
   const alignmentEnds = game.hongKong ? { ...openEndPoints(existing), ...(draft.pending.length ? {
     [prepend ? 'head' : 'tail']: prepend ? draft.pending.slice().reverse() : draft.pending,
   } : {}), ...draft.alignmentEnds } : undefined
-  return { ...draft, stops, circular: extra.length > 0 && draft.circular, alignmentEnds }
+  return { ...draft, stops, alignmentEnds }
+}
+
+export function quoteDraft(game: GameState, draft: LineDraft, line = game.lines.find((entry) => entry.id === draft.id),
+  guide?: { id: string; point: Point }): LineQuote {
+  return draft.branch ? quoteBranch(game, line, draft, draft.turnout, draft.branchId, guide) :
+    quoteLine(game, draftDesign(game, draft), line)
+}
+
+export function loopTarget(game: GameState, draft: LineDraft) {
+  if (draft.branch || draft.circular || draft.insertion !== undefined || draft.replacement !== undefined) return
+  const old = game.lines.find((line) => line.id === draft.id)
+  if (old?.circular || draftDesign(game, draft).stops.length < 3) return
+  if (old && draft.kind === 'draw') return draft.anchor === old.stops[0] ? old.stops.at(-1) : old.stops[0]
+  return draft.stops[0]
+}
+
+export function closeDraft(draft: LineDraft, target: string) {
+  const key = sectionKey(draft.stops.at(-1)!, target)
+  return { ...draft, circular: true, pending: [], controls: draft.pending.length ?
+    { ...draft.controls, [key]: draft.pending } : draft.controls }
 }
 
 export function appendDraftStop(draft: LineDraft, id: string, position?: Point): LineDraft {
   if (draft.stops.includes(id)) return draft
   const stops = [...draft.stops]
   const at = draft.insertion === undefined ? stops.length : draft.insertion + 1
-  const previous = stops[at - 1]
+  const previous = stops[at - 1] ?? (draft.branch ? branchStart : undefined)
   const controls = { ...draft.controls }
   if (previous && draft.pending.length) controls[sectionKey(previous, id)] = draft.pending
   stops.splice(at, 0, id)
@@ -117,7 +144,7 @@ export function appendHongKongStop(game: GameState, draft: LineDraft, id: string
   }
   const placed = appendDraftStop({ ...draft, pending: before }, id, position ? point : undefined)
   const method = draft.method ?? 'underground'
-  const previous = placed.stops[placed.stops.indexOf(id) - 1]
+  const previous = placed.stops[placed.stops.indexOf(id) - 1] ?? (draft.branch ? branchStart : undefined)
   return { ...placed, pending: after,
     alignmentEnds: !previous && before.length ? { ...draft.alignmentEnds, head: before } : draft.alignmentEnds,
     methods: previous ? { ...draft.methods, [sectionKey(previous, id)]: method } : draft.methods,
@@ -154,7 +181,7 @@ export function editControl(draft: LineDraft, selection: ControlSelection, point
 
 export function addGeometryControl(game: GameState, draft: LineDraft, point: Point) {
   const existing = game.lines.find((line) => line.id === draft.id)
-  const quote = quoteLine(game, draftDesign(game, draft), existing)
+  const quote = quoteDraft(game, draft, existing)
   let closest: { gap: number; controls: Point[]; key: string } | undefined
   for (const { section } of quote.rows) {
     if (openEndOf(section)) continue
@@ -173,22 +200,21 @@ export function addGeometryControl(game: GameState, draft: LineDraft, point: Poi
 }
 
 export function smoothDraft(game: GameState, draft: LineDraft) {
-  const design = draftDesign(game, draft)
   const existing = game.lines.find((line) => line.id === draft.id)
-  const quote = quoteLine(game, design, existing)
+  const quote = quoteDraft(game, draft, existing)
   const candidates = quote.rows.filter((row) => row.added && row.section.controls.length && !openEndOf(row.section))
   if (!candidates.length) return undefined
   for (const amount of [0.35, 0.6, 0.85]) {
     const controls = { ...draft.controls }
     for (const { section } of candidates) {
-      const from = draftPosition(game, draft, section.from)!
+      const from = section.from === branchStart ? quote.turnout!.point : draftPosition(game, draft, section.from)!
       const to = draftPosition(game, draft, section.to)!
       controls[sectionKey(section.from, section.to)] = section.controls.map((point, index) =>
         interpolate(point, interpolate(from, to, (index + 1) / (section.controls.length + 1)), amount))
     }
     const next = { ...draft, controls }
-    const result = quoteLine(game, draftDesign(game, next), existing)
-    if (result.error !== 'curve' && result.error !== 'controlPoint') return next
+    const result = quoteDraft(game, next, existing)
+    if (result.error !== 'curve' && result.error !== 'turnoutGeometry' && result.error !== 'controlPoint') return next
   }
   return undefined
 }
@@ -203,4 +229,13 @@ export function makeDraft(game: GameState, existing?: Line): LineDraft {
     ...(game.hongKong ? { method: 'underground' as const, placingStation: !existing,
       alignmentEnds: existing ? openEndPoints(existing) : undefined } : {}),
   }
+}
+
+export function makeBranchDraft(game: GameState, line?: Line, branch?: LineBranch): LineDraft {
+  const draft = makeDraft(game)
+  return { ...draft, kind: branch ? 'edit' : 'draw', branch: true, branchId: branch?.id, id: line?.id,
+    color: line?.color ?? draft.color, name: line?.name ?? '', placingStation: !branch,
+    turnout: line && branch ? branchLocation(game, line, branch.junction) : undefined,
+    stops: branch?.stops.slice() ?? [], controls: Object.fromEntries(branch?.track.map((section, i) =>
+      [sectionKey(i ? section.from : branchStart, section.to), section.controls]) ?? []) }
 }

@@ -3,6 +3,7 @@ import { HKD } from './economy.ts'
 import { clamp } from './geometry.ts'
 import { DWELL, nextStop, trainLoad, waitingAt, stationCapacity } from './network.ts'
 import type { AccessLink } from './network.ts'
+import { lineRoutes } from './services.ts'
 import { buildStationNetwork } from './stations.ts'
 import { trackProfile } from './track.ts'
 import type { Direction, GameState, Leg } from './types.ts'
@@ -18,6 +19,7 @@ interface Node {
   origin: string
   lineId: string
   direction: Direction
+  routeId?: string
   cost: number
   elapsed: number
   arrival?: Edge
@@ -51,28 +53,34 @@ export function makeRoutingNetwork(game: GameState): RoutingNetwork {
   for (const line of game.lines) {
     const fleet = fleetByLine.get(line.id)
     if (!fleet?.length || line.suspended) continue
-    const load = fleet.reduce((total, train) => total + trainLoad(train) / train.capacity, 0) / fleet.length
-    const segments: Edge[] = []
-    const directions: Direction[] = line.circular ? [1] : [1, -1]
-    for (let i = 0; i < line.stops.length; i++) {
-      const from = line.stops[i]
-      for (const direction of directions) {
-        const next = nextStop(line, i, direction)
-        if (next < 0 || next >= line.stops.length) continue
-        const to = line.stops[next]
-        const section = sectionAt(line, i, direction)!
-        const minutes = fleet.reduce((total, train) => total + trackProfile(section, train.speed, direction).duration, 0) / fleet.length + DWELL
-        segments.push({ lineId: line.id, board: from, alight: to, direction, minutes, wait: 0,
-          fare: game.hongKong ? line.fare ?? HKD.fare : 0 })
+    for (const route of lineRoutes(line)) {
+      const assigned = line.branches?.length ? fleet.filter((train) => train.routeId === route.id) : fleet
+      for (const directions of route.circular ? [[1], [-1]] as const : [[1, -1]] as const) {
+        const service = route.circular ? assigned.filter((train) => train.direction === directions[0]) : assigned
+        if (!service.length) continue
+        const load = service.reduce((total, train) => total + trainLoad(train) / train.capacity, 0) / service.length
+        const segments: Edge[] = []
+        for (let i = 0; i < route.stops.length; i++) {
+          const from = route.stops[i]
+          for (const direction of directions) {
+            const next = nextStop(route, i, direction)
+            if (next < 0 || next >= route.stops.length) continue
+            const to = route.stops[next]
+            const section = sectionAt(route, i, direction)!
+            const minutes = service.reduce((total, train) => total + trackProfile(section, train.speed, direction).duration, 0) / service.length + DWELL
+            segments.push({ lineId: line.id, ...(route.id ? { routeId: route.id } : {}), board: from, alight: to, direction, minutes, wait: 0,
+              fare: game.hongKong ? line.fare ?? HKD.fare : 0 })
+          }
+        }
+        const cycle = segments.reduce((sum, segment) => sum + segment.minutes, 0)
+        for (const edge of segments) {
+          const crowd = waitingAt(game, edge.board) / stationCapacity(nodes.get(edge.board)!.station)
+          edge.wait = 0.5 * Math.max(line.headway, cycle / service.length) * (1 + 0.5 * clamp(crowd + load, 0, 2))
+          const neighbors = outgoing.get(edge.board) ?? []
+          neighbors.push(edge)
+          outgoing.set(edge.board, neighbors)
+        }
       }
-    }
-    const cycle = segments.reduce((sum, segment) => sum + segment.minutes, 0)
-    for (const edge of segments) {
-      const crowd = waitingAt(game, edge.board) / stationCapacity(nodes.get(edge.board)!.station)
-      edge.wait = 0.5 * Math.max(line.headway, cycle / fleet.length) * (1 + 0.5 * clamp(crowd + load, 0, 2))
-      const neighbors = outgoing.get(edge.board) ?? []
-      neighbors.push(edge)
-      outgoing.set(edge.board, neighbors)
     }
   }
   const transfers = new Set([...nodes].filter(([, node]) => node.interchange).map(([id]) => id))
@@ -117,7 +125,7 @@ export function routesFrom(network: RoutingNetwork, origins: AccessLink[]) {
   const bestByStation = new Map<string, Node>()
   const frontier = new Frontier()
   const best = new Map<string, number>()
-  const key = (node: Node) => node.station + '|' + node.lineId + '|' + node.direction + '|' + node.origin
+  const key = (node: Node) => node.station + '|' + node.lineId + '|' + (node.routeId ?? '') + '|' + node.direction + '|' + node.origin
   const add = (node: Node) => {
     const nodeKey = key(node)
     if ((best.get(nodeKey) ?? Infinity) <= node.cost) return
@@ -136,13 +144,15 @@ export function routesFrom(network: RoutingNetwork, origins: AccessLink[]) {
     for (const edge of network.outgoing.get(node.station) ?? []) {
       if (edge.alight === node.origin) continue
       const sameLine = node.lineId === edge.lineId
-      if (sameLine && node.direction !== edge.direction) continue
+      const sameRoute = sameLine && node.routeId === edge.routeId
+      if (sameRoute && node.direction !== edge.direction) continue
       const transfer = Boolean(node.lineId && !sameLine)
       if (transfer && !network.transfers.has(node.station)) continue
-      const elapsed = node.elapsed + edge.minutes + (sameLine ? 0 : edge.wait) + (transfer ? 4 : 0)
+      const routeChange = sameLine && !sameRoute
+      const elapsed = node.elapsed + edge.minutes + (sameRoute ? 0 : edge.wait) + (transfer ? 4 : routeChange ? 2.5 : 0)
       const cost = node.cost + elapsed - node.elapsed + (sameLine ? 0 : edge.fare * 0.52)
       if (cost <= 145) {
-        add({ station: edge.alight, origin: node.origin, lineId: edge.lineId, direction: edge.direction, cost, elapsed,
+        add({ station: edge.alight, origin: node.origin, lineId: edge.lineId, routeId: edge.routeId, direction: edge.direction, cost, elapsed,
           arrival: edge, previous: node, walk: node.walk })
       }
     }
@@ -167,11 +177,12 @@ export function routesFrom(network: RoutingNetwork, origins: AccessLink[]) {
     const tickets: Journey['tickets'] = []
     for (const edge of edges) {
       const last = legs.at(-1)
-      if (last?.lineId === edge.lineId && last.direction === edge.direction) {
+      if (last?.lineId === edge.lineId && last.routeId === edge.routeId && last.direction === edge.direction) {
         last.alight = edge.alight
       } else {
-        legs.push({ board: edge.board, alight: edge.alight, lineId: edge.lineId, direction: edge.direction })
-        tickets.push({ lineId: edge.lineId, fare: edge.fare })
+        legs.push({ board: edge.board, alight: edge.alight, lineId: edge.lineId, direction: edge.direction,
+          ...(edge.routeId ? { routeId: edge.routeId } : {}) })
+        if (last?.lineId !== edge.lineId) tickets.push({ lineId: edge.lineId, fare: edge.fare })
       }
     }
     return { legs, minutes: destination.elapsed + egress, access: destination.walk, egress, cost: minutes, tickets }
