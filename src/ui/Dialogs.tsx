@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { BookOpen, RotateCcw, Save, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { Settings } from '../engine/save.ts'
+import { graphicsQualities } from '../engine/save.ts'
+import type { GraphicsQuality, Settings } from '../engine/save.ts'
 import { LanguageSwitch } from './Chrome.tsx'
 
 export function Dialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
@@ -25,8 +26,9 @@ export function Dialog({ title, children, close }: { title: string; children: Re
   </dialog>
 }
 
-export function SettingsDialog({ settings, canSave, canLoad, language, hints, save, load, reset, menu, close }: {
+export function SettingsDialog({ settings, canSave, canLoad, language, hints, graphics, monitor, save, load, reset, menu, close }: {
   settings: Settings; canSave: boolean; canLoad: boolean; language: (value: Settings['language']) => void; hints: () => void
+  graphics: (value: GraphicsQuality) => void; monitor: () => void
   save: () => void; load: () => void; reset: () => void; menu: () => void; close: () => void
 }) {
   const { t } = useTranslation()
@@ -34,6 +36,12 @@ export function SettingsDialog({ settings, canSave, canLoad, language, hints, sa
     <section className="dialog-settings">
       <div><span>{t('settings.language')}</span><LanguageSwitch language={settings.language} change={language}/></div>
       <label><span>{t('settings.guide')}</span><input type="checkbox" checked={settings.guides} onChange={hints}/></label>
+      <label><span>{t('performance.graphics')}</span>
+        <select value={settings.graphics ?? 'high'} onChange={(event) => graphics(event.target.value as GraphicsQuality)}>
+          {graphicsQualities.map((quality) => <option key={quality} value={quality}>{t('performance.quality.' + quality)}</option>)}
+        </select>
+      </label>
+      <label><span>{t('performance.show')}</span><input type="checkbox" checked={Boolean(settings.monitor)} onChange={monitor}/></label>
     </section>
     <div className="detail-actions">
       <button type="button" className="action-button" onClick={save} disabled={!canSave}><Save size={17}/>{t('settings.save')}</button>

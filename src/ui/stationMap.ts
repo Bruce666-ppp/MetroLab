@@ -10,11 +10,14 @@ const intersects = (a: Rect, b: Rect) => a.left < b.right && a.right > b.left &&
 
 export function stationPositionIndex(stations: Station[], moves?: Record<string, Point>) {
   const cells = new Map<string, StationPosition[]>()
+  const byId = new Map<string, StationPosition>()
   for (const [order, station] of stations.entries()) {
     const point = moves?.[station.id] ?? station.position
     const key = cellKey(Math.floor(point.x / stationCell), Math.floor(point.y / stationCell))
     const bucket = cells.get(key) ?? []
-    bucket.push({ station, point, order })
+    const entry = { station, point, order }
+    bucket.push(entry)
+    byId.set(station.id, entry)
     cells.set(key, bucket)
   }
   function inView(bounds: Rect) {
@@ -41,7 +44,7 @@ export function stationPositionIndex(stations: Station[], moves?: Record<string,
     }
     return nearest
   }
-  return { inView, closest }
+  return { inView, closest, byId }
 }
 
 export interface StationLabelCandidate {

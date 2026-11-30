@@ -14,12 +14,16 @@ import { quoteInsertion, quoteLine, roundPoint } from '../engine/planning.ts'
 import { clearGame, loadGame, saveGame, saveSettings } from '../engine/save.ts'
 import type { Settings } from '../engine/save.ts'
 import { advanceGame, newGame, TICK } from '../engine/simulation.ts'
+import { applyClockSnapshot } from '../engine/simulationMessages.ts'
+import type { SimulationRequest, SimulationResponse } from '../engine/simulationMessages.ts'
 import { buildStationNetwork } from '../engine/stations.ts'
 import type { GameState, Line, Mode, Speed, Station, TrackMethod } from '../engine/types.ts'
 import { CityMap } from './CityMap.tsx'
 import { Footer, Header, Indicators, ModeMenu, Tools } from './Chrome.tsx'
 import { ConfirmDialog, HelpDialog, SettingsDialog } from './Dialogs.tsx'
 import { gameMoney, stationLabel } from './format.ts'
+import { PerformancePanel } from './PerformancePanel.tsx'
+import type { PerformanceStats } from './performanceStats.ts'
 import { addGeometryControl, appendDraftStop, appendHongKongStop, availableLineColor, draftDesign, editControl, extensionChoices, makeDraft,
   moveDraftStation, placesHongKongStation, replaceDraftStop, smoothDraft } from './interaction.ts'
 import type { LineDraft, MapTarget, Selection, Tool } from './interaction.ts'
@@ -37,6 +41,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   const [example] = useState(() => newGame('career', HONG_KONG))
   const [game, setGame] = useState(example)
   const current = useRef(game)
+  const lastSaved = useRef<GameState>(undefined)
   const [playing, setPlaying] = useState(false)
   const [save, setSave] = useState(() => loadGame(storage))
   const [settings, setSettings] = useState(initialSettings)
@@ -60,6 +65,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   const [redoSize, setRedoSize] = useState(0)
   const [session, setSession] = useState(0)
   const reachedMilestones = useRef(game.milestones.length)
+  const performanceStats = useRef<PerformanceStats>({})
 
   const activeLines = game.trains.filter((train) => train.active).map((train) => train.lineId).join('|')
   const reach = useMemo(() => networkReach(game), [game.stations, activeLines, game.revision])
@@ -67,7 +73,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   const metrics = gameMetrics(game, reach, stationNetwork)
   const defaultLine = Math.max(0, ...game.lines.map((line) => line.number)) + 1
   const editedLine = draft && game.lines.find((line) => line.id === draft.id)
-  const draftQuote = draft && quoteLine(game, draftDesign(game, draft), editedLine)
+  const draftQuote = useMemo(() => draft && quoteLine(game, draftDesign(game, draft), editedLine), [game, draft, editedLine])
 
   function replaceGame(next: GameState) {
     current.current = next
@@ -83,15 +89,21 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   useEffect(() => {
     if (!playing || speed === 0) return
     let worker: Worker | undefined
-    let waiting: GameState | undefined
+    let waiting: { game: GameState; at: number } | undefined
+    let synchronized: GameState | undefined
     let ready = false
+    let active = true
     if (game.hongKong && typeof Worker !== 'undefined') {
       worker = new Worker(new URL('../engine/simulation.worker.ts', import.meta.url), { type: 'module' })
-      worker.onmessage = (event: MessageEvent<GameState | 'ready'>) => {
+      worker.onmessage = (event: MessageEvent<SimulationResponse>) => {
+        if (!active) return
         if (event.data === 'ready') { ready = true; return }
-        if (waiting && waiting === current.current) {
-          // Clock updates leave geography fixed. Keep those references stable across the worker boundary.
-          replaceGame({ ...event.data, stations: waiting.stations, growth: waiting.growth })
+        if (waiting && waiting.game === current.current) {
+          performanceStats.current.simulation = { duration: event.data.simulationMs, roundTrip: performance.now() - waiting.at }
+          synchronized = applyClockSnapshot(waiting.game, event.data.runtime)
+          replaceGame(synchronized)
+        } else {
+          synchronized = undefined
         }
         waiting = undefined
       }
@@ -100,18 +112,32 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     const timer = window.setInterval(() => {
       if (document.hidden || waiting) return
       if (worker && ready) {
-        waiting = current.current
-        worker.postMessage({ game: waiting, minutes: TICK * speed })
-      } else if (!worker) replaceGame(advanceGame(current.current, TICK * speed))
+        const state = current.current
+        waiting = { game: state, at: performance.now() }
+        const request: SimulationRequest = { minutes: TICK * speed, ...(state === synchronized ? {} : { game: state }) }
+        worker.postMessage(request)
+      } else if (!worker) {
+        const start = performance.now()
+        const next = advanceGame(current.current, TICK * speed)
+        performanceStats.current.simulation = { duration: performance.now() - start }
+        replaceGame(next)
+      }
     }, 125)
-    return () => { window.clearInterval(timer); worker?.terminate() }
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      worker?.terminate()
+      performanceStats.current.simulation = undefined
+    }
   }, [speed, playing, game.cityId])
 
   useEffect(() => {
     if (!playing) return
     const autosave = () => {
-      const written = saveGame(storage, current.current)
-      if (written) setSave(written)
+      const state = current.current
+      if (state === lastSaved.current) return
+      const written = saveGame(storage, state)
+      if (written) { lastSaved.current = state; setSave(written) }
     }
     const timer = window.setInterval(autosave, 9000)
     window.addEventListener('pagehide', autosave)
@@ -135,8 +161,10 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   }, [notice])
 
   function saveCurrent(show = false) {
-    const written = saveGame(storage, current.current)
+    const state = current.current
+    const written = saveGame(storage, state)
     if (written) {
+      lastSaved.current = state
       setSave(written)
       if (show) setNotice({ key: 'settings.saved' })
     } else {
@@ -536,6 +564,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
         canRedo={draft ? draftRedo.current.length > 0 : redoSize > 0} canCancel={showHint} cancel={cancel}/>
       <section className="map-panel" aria-label={t('map.name')}>
         <CityMap key={session} game={game} stationNetwork={stationNetwork} reach={reach} layer={settings.layer} tool={tool}
+          quality={settings.graphics ?? 'high'} stats={settings.monitor ? performanceStats.current : undefined}
           setLayer={(layer) => setSettings((value) => ({ ...value, layer }))} selected={selection}
           flat={settings.view === 'plan'} toggleView={() => setSettings((value) =>
             ({ ...value, view: value.view === 'plan' ? 'city' : 'plan' }))}
@@ -551,6 +580,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
             const active = draftCurrent.current
             if (active) editDraft({ ...active, placingControl: !active.placingControl }, false)
           }}/>
+        {settings.monitor && <PerformancePanel stats={performanceStats.current}/>}
         {showHint && tool !== 'line' && <div className="map-mode-hint">
           <MapPinPlus size={16}/>
           <span>{t(game.hongKong && tool === 'station' ? 'hk.stationHint' : 'tool.' + hint)}</span>
@@ -607,6 +637,8 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     <Footer playing={playing} speed={speed} setSpeed={setRate} game={game} selectLine={selectLine}/>
     {dialog === 'settings' && <SettingsDialog settings={settings} canSave={playing} canLoad={Boolean(save)}
       language={changeLanguage} hints={() => setSettings((value) => ({ ...value, guides: !value.guides }))}
+      graphics={(graphics) => setSettings((value) => ({ ...value, graphics }))}
+      monitor={() => setSettings((value) => ({ ...value, monitor: !value.monitor }))}
       save={() => { saveCurrent(true); setDialog(undefined) }} load={resume} reset={requestReset} menu={mainMenu}
       close={() => setDialog(undefined)}/>}
     {dialog === 'help' && <HelpDialog close={() => setDialog(undefined)} hongKong={Boolean(game.hongKong)}/>}

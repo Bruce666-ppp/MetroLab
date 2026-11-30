@@ -46,7 +46,17 @@ export function stationGroundError(position: Point, method: TrackMethod): Engine
   }
 }
 
+const measuredTrack = new WeakMap<TrackPiece[], { city: City; fallback: TrackMethod; result: ReturnType<typeof measureGeometry> }>()
+
 export function measurePieces(city: City, pieces: TrackPiece[], fallback: TrackMethod = 'underground') {
+  const known = measuredTrack.get(pieces)
+  if (known?.city === city && known.fallback === fallback) return known.result
+  const result = measureGeometry(city, pieces, fallback)
+  measuredTrack.set(pieces, { city, fallback, result })
+  return result
+}
+
+function measureGeometry(city: City, pieces: TrackPiece[], fallback: TrackMethod) {
   let length = 0
   let waterLength = 0
   const methods = { underground: 0, elevated: 0, atGrade: 0 }

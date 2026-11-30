@@ -392,6 +392,23 @@
     "resetBody": "此操作將清除本地存檔與當前軌道網絡。",
     "resetDone": "遊戲已重置。"
   },
+  "performance": {
+    "graphics": "圖形畫質",
+    "quality": { "low": "低", "medium": "中", "high": "高", "ultra": "極高" },
+    "show": "顯示效能監測",
+    "title": "效能監測",
+    "fps": "即時 FPS",
+    "averageFps": "平均 FPS",
+    "frameTime": "幀間隔",
+    "drawCalls": "Canvas 繪製呼叫",
+    "visible": "可見建築及鐵路物件",
+    "total": "建築及鐵路物件總數",
+    "simulation": "模擬計算",
+    "roundTrip": "Worker 往返",
+    "heap": "頁面 JS 堆積",
+    "ms": "{{value}} 毫秒",
+    "mib": "{{value}} MiB"
+  },
   "help": {
     "title": "規劃操作",
     "intro": "繪線時直接點擊地圖設站。建成後購置列車並啓動時鐘。",

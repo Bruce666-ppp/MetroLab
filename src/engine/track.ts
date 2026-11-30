@@ -205,7 +205,10 @@ export interface TrackCurve {
   radius: number
 }
 
+const curvesByPieces = new WeakMap<TrackPiece[], TrackCurve[]>()
 export function trackCurves(pieces: TrackPiece[]): TrackCurve[] {
+  const known = curvesByPieces.get(pieces)
+  if (known) return known
   const curves: TrackCurve[] = []
   let current: TrackCurve | undefined
   let previous: Extract<TrackPiece, { kind: 'arc' }> | undefined
@@ -221,6 +224,7 @@ export function trackCurves(pieces: TrackPiece[]): TrackCurve[] {
     if (radius < current.radius) { current.radius = radius; current.point = pointOnPiece(piece, .5) }
     previous = piece
   }
+  curvesByPieces.set(pieces, curves)
   return curves
 }
 

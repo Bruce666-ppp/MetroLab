@@ -392,6 +392,23 @@
     "resetBody": "This removes the local save and clears the current network.",
     "resetDone": "Game reset."
   },
+  "performance": {
+    "graphics": "Graphics quality",
+    "quality": { "low": "Low", "medium": "Medium", "high": "High", "ultra": "Ultra" },
+    "show": "Show performance monitor",
+    "title": "Performance",
+    "fps": "FPS",
+    "averageFps": "Average FPS",
+    "frameTime": "Frame interval",
+    "drawCalls": "Canvas draw calls",
+    "visible": "Visible buildings and rail objects",
+    "total": "Buildings and rail objects",
+    "simulation": "Simulation compute",
+    "roundTrip": "Worker round trip",
+    "heap": "Page JS heap",
+    "ms": "{{value}} ms",
+    "mib": "{{value}} MiB"
+  },
   "help": {
     "title": "Planning controls",
     "intro": "Draw a line by clicking the map to place stops. Buy a train after construction and run the clock.",

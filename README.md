@@ -32,6 +32,8 @@ The map combines official Lands Department terrain, surveyed building footprints
 
 The game uses a single LocalStorage slot with timed autosaves and manual save, load and reset in Settings. Schema 5 migrates earlier Hong Kong and Marlow saves. English and Hong Kong Traditional Chinese switch independently of the game state.
 
+Settings offers Low, Medium, High and Ultra graphics. High is the default. The optional performance monitor shows frame intervals, Canvas commands, map object counts and simulation timing. [Performance measurements and reproduction](docs/PERFORMANCE.md)
+
 ## Development and publishing
 
 Use Node.js 24 or later and npm with the data included in this repository.

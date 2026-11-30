@@ -46,7 +46,10 @@ test('preferences select the browser language initially and persist separately',
   const settings = { language: 'en', guides: false, layer: 'congestion' } as const
   assert.ok(saveSettings(storage, settings))
   assert.deepEqual(getSettings(storage, 'zh-TW'), settings)
-  storage.setItem(SETTINGS_KEY, JSON.stringify({ language: 'fr', layer: 'garbage' }))
+  const graphics = { ...settings, graphics: 'ultra', monitor: true } as const
+  assert.ok(saveSettings(storage, graphics))
+  assert.deepEqual(getSettings(storage), graphics)
+  storage.setItem(SETTINGS_KEY, JSON.stringify({ language: 'fr', layer: 'garbage', graphics: 'garbage', monitor: 1 }))
   assert.deepEqual(getSettings(storage, 'fr-FR'), { language: 'en', layer: 'standard', guides: true })
   storage.setItem(SETTINGS_KEY, JSON.stringify({ language: 'zh-CN' }))
   assert.equal(getSettings(storage).language, 'zh-HK')

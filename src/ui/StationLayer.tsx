@@ -58,6 +58,8 @@ interface Props {
   view: { left: number; top: number; scale: number; width: number; height: number }
   reserves?: Rect[]
   night: boolean
+  moving: boolean
+  glow: boolean
   layer: Layer
   chartColor: string
   focus: (id: string | undefined) => void
@@ -67,17 +69,17 @@ interface Props {
 const emptyColors: readonly string[] = []
 
 export const StationLayer = memo(function StationLayer({ visible, network, lineById, game, draft, interchanges, selectedId, focusId, hoverId, snapId,
-  highlightedIds, view, reserves, night, layer, chartColor, focus, activate }: Props) {
+  highlightedIds, view, reserves, night, moving, glow, layer, chartColor, focus, activate }: Props) {
   const { t } = useTranslation()
   const { left, top, scale, width, height } = view
   const lineNames = useMemo(() => new Map([...lineById].map(([id, line]) => [id, lineLabel(line, t, false, game)])),
     [lineById, game.stations, game.growth, t])
-  const markers = useMemo(() => {
+  const metadata = useMemo(() => {
     const transferIds = new Set(interchanges?.map(({ id }) => id))
     const stopOrder = new Map(draft?.stops.map((id, index) => [id, index]))
-    return visible.map(({ station, point }) => {
+    return new Map([...network.values()].map((node) => {
+      const { station } = node
       const id = station.id
-      const node = network.get(id)!
       const lines = node.services.flatMap(({ lineId }) => {
         const line = lineById.get(lineId)
         return line ? [line] : []
@@ -87,17 +89,19 @@ export const StationLayer = memo(function StationLayer({ visible, network, lineB
       const kind: StationKind = transferIds.has(id) ? 'interchange' : node.kind
       const colors = transferIds.has(id) && draft ? [...lines.map((line) => line.color), draft.color] :
         lines.length ? lines.map((line) => line.color) : order >= 0 && draft ? [draft.color] : emptyColors
-      return { id, point, label: stationLabel(game, stationName, t), radius: stationGlyphRadius[kind] + .65, kind, order, colors,
+      return [id, { label: stationLabel(game, stationName, t), radius: stationGlyphRadius[kind] + .65, kind, order, colors,
         lines: lines.map((line) => line.id).join(' '), services: lines.map((line) => lineNames.get(line.id)).join(' · ') || t('service.unserved'),
-        capacity: stationCapacity(station), construction: node.construction }
-    })
-  }, [visible, network, lineById, lineNames, game.stations, game.growth, draft, interchanges, t])
-  const labels = useMemo(() => layoutStationLabels(markers.map((marker) => {
-    const { id, label, point, radius, kind, order } = marker
+        capacity: stationCapacity(station), construction: node.construction }]
+    }))
+  }, [network, lineById, lineNames, game.stations, game.growth, draft, interchanges, t])
+  const countsById = useMemo(() => new Map(game.stations.map(({ id }) => [id, stationPassengerCounts(game, id)])),
+    [game.stations, game.minute, game.queues, game.stationActivity])
+  const labels = useMemo(() => moving ? undefined : layoutStationLabels(visible.map(({ station: { id }, point }) => {
+    const { label, radius, kind, order } = metadata.get(id)!
     const priority = id === selectedId || id === focusId || id === hoverId || id === snapId ? 6 :
       order >= 0 || highlightedIds.has(id) ? 5 : kind === 'interchange' ? 3 : kind === 'terminal' ? 2 : 1
     return { id, label, x: (point.x - left) * scale, y: (point.y - top) * scale, radius, priority }
-  }), width, height, reserves), [markers, left, top, width, height, scale, reserves, selectedId, focusId, hoverId, snapId, highlightedIds])
+  }), width, height, reserves), [moving, visible, metadata, left, top, width, height, scale, reserves, selectedId, focusId, hoverId, snapId, highlightedIds])
 
   const targetId = (target: EventTarget) => target instanceof Element ? target.closest<SVGGElement>('.map-station')?.dataset.id : undefined
   return <g data-testid="station-layer" data-night={night} onFocus={(event) => focus(targetId(event.target))} onBlur={() => focus(undefined)}
@@ -109,10 +113,11 @@ export const StationLayer = memo(function StationLayer({ visible, network, lineB
       event.stopPropagation()
       activate(id)
     }}>
-    {markers.map(({ id, point, label, kind, colors, services, lines, order, capacity, construction }) => {
-      const counts = stationPassengerCounts(game, id)
-      return <StationMark key={id} id={id} point={point} kind={kind} colors={colors} size={1 / scale} name={label} label={labels.get(id)}
-        night={night} focusable={point.x >= left && point.x <= left + width / scale && point.y >= top && point.y <= top + height / scale}
+    {visible.map(({ station: { id }, point }) => {
+      const { label, kind, colors, services, lines, order, capacity, construction } = metadata.get(id)!
+      const counts = countsById.get(id)!
+      return <StationMark key={id} id={id} point={point} kind={kind} colors={colors} size={1 / scale} name={label} label={labels?.get(id)}
+        night={night && glow && !moving} focusable={point.x >= left && point.x <= left + width / scale && point.y >= top && point.y <= top + height / scale}
         services={services} lineIds={lines} snap={id === snapId} focused={id === focusId || id === hoverId} selected={id === selectedId}
         highlighted={highlightedIds.has(id)} order={order} boarded={counts.boarded + counts.alighted} pressure={counts.waiting / capacity}
         layer={layer} chartColor={chartColor} construction={construction}/>

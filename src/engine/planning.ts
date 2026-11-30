@@ -72,6 +72,25 @@ export function quoteInsertion(game: GameState, point: Point, lineIds: string[])
   return { station: { ...station, interchange }, hits, cost, error: canAfford(game, cost) ? undefined : 'funds' as const }
 }
 
+const railEnds = new WeakMap<Record<string, TrackSection>, Map<string, { id: string; order: number }[]>>()
+function incidentRails(infrastructure: Record<string, TrackSection>, stations: IterableIterator<string>) {
+  let index = railEnds.get(infrastructure)
+  if (!index) {
+    index = new Map()
+    Object.entries(infrastructure).forEach(([id, { from, to }], order) => {
+      for (const endpoint of [from, to]) {
+        const entries = index!.get(endpoint) ?? []
+        entries.push({ id, order })
+        index!.set(endpoint, entries)
+      }
+    })
+    railEnds.set(infrastructure, index)
+  }
+  const affected = new Map<string, number>()
+  for (const station of stations) for (const rail of index.get(station) ?? []) affected.set(rail.id, rail.order)
+  return [...affected].sort((a, b) => a[1] - b[1]).map(([id]) => id)
+}
+
 export function planStationMoves(game: GameState, moves: Record<string, Point>) {
   const city = getCity(game.cityId)
   const targets = new Map<string, Point>()
@@ -96,7 +115,8 @@ export function planStationMoves(game: GameState, moves: Record<string, Point>) 
   const infrastructure = { ...game.infrastructure }
   const changed = new Set<string>()
   const trackMoveCosts = new Map<string, number>()
-  for (const [id, section] of Object.entries(infrastructure)) {
+  for (const id of game.infrastructure ? incidentRails(game.infrastructure, targets.keys()) : []) {
+    const section = infrastructure[id]
     const from = targets.get(section.from), to = targets.get(section.to)
     if (!from && !to) continue
     const start = section.pieces[0], end = section.pieces.at(-1)!

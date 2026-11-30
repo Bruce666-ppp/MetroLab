@@ -1,7 +1,16 @@
 import { advanceGame } from './simulation.ts'
+import { clockSnapshot } from './simulationMessages.ts'
+import type { SimulationRequest, SimulationResponse } from './simulationMessages.ts'
 import type { GameState } from './types.ts'
 
-self.addEventListener('message', (event: MessageEvent<{ game: GameState; minutes: number }>) => {
-  self.postMessage(advanceGame(event.data.game, event.data.minutes))
+let game: GameState | undefined
+const send = (message: SimulationResponse) => self.postMessage(message)
+self.addEventListener('message', (event: MessageEvent<SimulationRequest>) => {
+  const { game: incoming, minutes } = event.data
+  if (incoming) game = incoming
+  if (!game) return
+  const start = performance.now()
+  game = advanceGame(game, minutes)
+  send({ kind: 'advanced', runtime: clockSnapshot(game), simulationMs: performance.now() - start })
 })
-self.postMessage('ready')
+send('ready')

@@ -13,7 +13,16 @@ export const SAVE_KEY = 'metrolab.save'
 export const SETTINGS_KEY = 'metrolab.settings'
 export const layers: Layer[] = ['standard', 'population', 'employment', 'demand', 'coverage', 'flow', 'congestion', 'accessibility', 'engineering']
 export type Locale = 'en' | 'zh-HK'
-export interface Settings { language: Locale; layer: Layer; guides: boolean; view?: 'city' | 'plan' }
+export const graphicsQualities = ['low', 'medium', 'high', 'ultra'] as const
+export type GraphicsQuality = typeof graphicsQualities[number]
+export interface Settings {
+  language: Locale
+  layer: Layer
+  guides: boolean
+  view?: 'city' | 'plan'
+  graphics?: GraphicsQuality
+  monitor?: boolean
+}
 export interface SaveSlot { savedAt: string; game: GameState }
 
 type StorageIO = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
@@ -32,6 +41,8 @@ export function getSettings(storage: StorageIO, browserLanguage?: string): Setti
       layer: layers.includes(value.layer) ? value.layer : defaults.layer,
       guides: typeof value.guides === 'boolean' ? value.guides : defaults.guides,
       ...(value.view === 'city' || value.view === 'plan' ? { view: value.view } : {}),
+      ...(graphicsQualities.includes(value.graphics) ? { graphics: value.graphics as GraphicsQuality } : {}),
+      ...(typeof value.monitor === 'boolean' ? { monitor: value.monitor } : {}),
     }
   } catch {
     return defaults

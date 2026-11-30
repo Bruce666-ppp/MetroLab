@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-30
+
+- Batched and cached Hong Kong terrain, street and building rendering. Coalesced camera input by frame and culled railway geometry against the visible map.
+- Kept simulation geometry resident in the Worker and sent clock updates separately. Cached station labels and track measurements across view changes.
+- Added four graphics presets, a performance monitor and a reproducible browser benchmark.
+
 ## 2026-11-29
 
 - Restored station placement on ordinary clicks when drawing a new Hong Kong line. Added explicit track controls, a stop count and an add-stations action for unfinished routes.

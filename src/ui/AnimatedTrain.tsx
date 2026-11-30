@@ -1,9 +1,9 @@
-import { useLayoutEffect, useRef } from 'react'
+import { memo, useLayoutEffect, useRef } from 'react'
 import { sectionAt } from '../engine/alignment.ts'
 import { trainPosition } from '../engine/trains.ts'
 import type { Line, Station, TrackSection, Train } from '../engine/types.ts'
 
-export function AnimatedTrain({ train, line, station, scale }: {
+export const AnimatedTrain = memo(function AnimatedTrain({ train, line, station, scale }: {
   train: Train; line: Line; station: Station; scale: number
 }) {
   const glyph = useRef<SVGGElement>(null)
@@ -42,4 +42,4 @@ export function AnimatedTrain({ train, line, station, scale }: {
     <rect x={-11 / scale} y={-4 / scale} width={22 / scale} height={8 / scale} rx={3.5 / scale}
       stroke="#f7fff5" fill={line.color} strokeWidth="1.65" vectorEffect="non-scaling-stroke"/>
   </g>
-}
+})

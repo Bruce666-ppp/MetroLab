@@ -466,6 +466,13 @@ kbd { font-family: var(--mono); font-size: .76rem; border-radius: 4px; border: 1
 .dialog-settings > div, .dialog-settings > label { display: flex; align-items: center; justify-content: space-between; gap: 9px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: .88rem; }
 .dialog-settings .language-switch { border-color: #cfdfd0; }
 .dialog-settings .language-switch button { color: #315e51; }
+.dialog-settings select { min-width: 100px; padding: 5px 8px; border: 1px solid #cfdfd2; border-radius: 5px; background: #fffef9; }
+.performance-panel { position: absolute; z-index: 2; top: 70px; right: 16px; width: min(210px, calc(100% - 26px));
+  padding: 8px 10px; border: 1px solid #d4e4d7; border-radius: 5px; background: #f9fcf4ef; color: #31584e; pointer-events: none; }
+.performance-panel h2 { font-size: .78rem; margin-bottom: 5px; }
+.performance-panel dl { display: grid; gap: 3px; font-size: .69rem; }
+.performance-panel dl > div { display: flex; justify-content: space-between; gap: 5px; }
+.performance-panel dd { margin: 0; font-weight: 670; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 13px; }
 .dialog-actions button { width: auto; }
 .shortcut-list div { display: flex; justify-content: space-between; align-items: baseline; gap: 9px; border-bottom: 1px solid var(--line); padding: 6px 0; font-size: .85rem; }
@@ -642,7 +649,7 @@ kbd { font-family: var(--mono); font-size: .76rem; border-radius: 4px; border: 1
   .tool-line .map-mapkey { display: none; }
 }
 
-.hong-kong-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.hong-kong-canvas { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; pointer-events: none; }
 .hong-kong-canvas + .city-map-svg { position: relative; }
 .map-sources { position: absolute; z-index: 1; bottom: 4px; right: 61px; display: flex; gap: 8px;
   padding: 3px 6px; background: #f9fbf2e8; color: #385351; font-size: .64rem; border-radius: 3px; line-height: 1.18; }

@@ -20,26 +20,41 @@ export const HongKongAnalysis = memo(function HongKongAnalysis({ layer, hour, st
   const covered = useMemo(() => coverageLayer ? coveredCells(layer === 'coverage' ? stations : stations.filter((stop) => served.has(stop.id))) :
     station ? coveredCells([station]) : new Map(), [coverageLayer, layer, station, stations, served])
   const prospective = useMemo(() => preview ? walkCells(preview, station?.level ?? 1) : undefined, [preview, station?.level])
-  const grid = new Map<string, { value: number; x: number; y: number }>()
-  if (shaded || station || prospective) for (const [index, cell] of hongKong.cells.entries()) {
-    const colorValue = layer === 'population' ? cell.residents / 2900 : layer === 'employment' ? cell.jobs / 4300 : 0
-    const accessValue = prospective?.has(index) || covered.has(index) ? .84 : 0
-    const value = Math.max(colorValue, accessValue)
-    if (!value) continue
-    const key = cell.column + ',' + cell.row
-    const existing = grid.get(key)
-    if (existing) existing.value = Math.min(1, existing.value + value)
-    else grid.set(key, { value, x: cell.column * size, y: cell.row * size })
-  }
+  const shadePaths = useMemo(() => {
+    const grid = new Map<string, { value: number; x: number; y: number }>()
+    function add(index: number, access: number) {
+      const cell = hongKong.cells[index]
+      const background = layer === 'population' ? cell.residents / 2900 : layer === 'employment' ? cell.jobs / 4300 : 0
+      const value = Math.max(background, access)
+      if (!value) return
+      const key = cell.column + ',' + cell.row
+      const existing = grid.get(key)
+      if (existing) existing.value = Math.min(1, existing.value + value)
+      else grid.set(key, { value, x: cell.column * size, y: cell.row * size })
+    }
+    if (layer === 'population' || layer === 'employment') {
+      hongKong.cells.forEach((_, index) => add(index, prospective?.has(index) || covered.has(index) ? .84 : 0))
+    } else {
+      for (const index of new Set([...covered.keys(), ...(prospective?.keys() ?? [])])) add(index, .84)
+    }
+    const paths = new Map<number, string[]>()
+    for (const { value, x, y } of grid.values()) {
+      const opacity = Math.round(Math.min(.73, .11 + value * .62) * 48) / 48
+      const batch = paths.get(opacity) ?? []
+      batch.push('M' + x + ',' + y + 'h' + size + 'v' + size + 'h-' + size + 'Z')
+      paths.set(opacity, batch)
+    }
+    return [...paths].map(([opacity, batch]) => ({ opacity, d: batch.join('') }))
+  }, [layer, covered, prospective])
   const selected = zone && zonesById.get(zone)
   const region = typeof selected === 'number' ? hongKong.zones[selected] : undefined
   const preferred = layer === 'demand' && region ? demandDirections(region.id, hour * 60).destinations : []
   const maximum = preferred[0]?.trips ?? 1
   return <g pointerEvents="none" className="hk-analysis" aria-hidden="true">
-    {(grid.size > 0 || model.length > 0) && <defs><clipPath id="hk-analysis-land"><path d={land} fillRule="evenodd"/></clipPath></defs>}
-    {grid.size > 0 && <g clipPath="url(#hk-analysis-land)">{Array.from(grid, ([key, { value, x, y }]) =>
-      <rect key={key} x={x} y={y} width={size} height={size} fill={shaded ? layerColors[layer] : layerColors.coverage}
-        opacity={Math.min(.73, .11 + value * .62)} stroke="#faf5e5" strokeWidth=".35"/>)}</g>}
+    {(shadePaths.length > 0 || model.length > 0) && <defs><clipPath id="hk-analysis-land"><path d={land} fillRule="evenodd"/></clipPath></defs>}
+    {shadePaths.length > 0 && <g clipPath="url(#hk-analysis-land)">{shadePaths.map(({ opacity, d }) =>
+      <path key={opacity} d={d} fill={shaded ? layerColors[layer] : layerColors.coverage}
+        opacity={opacity} stroke="#faf5e5" strokeWidth=".35"/>)}</g>}
     {model.length > 0 && <g clipPath="url(#hk-analysis-land)">{model.map((value, index) => value >= 1 &&
       <path key={index} d={areas[index]} fill={layerColors.demand} fillRule="evenodd"
         fillOpacity={Math.min(.69, .12 + value / 1700)} stroke="#b77842" strokeWidth=".75"/>)}</g>}

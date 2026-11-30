@@ -14,11 +14,13 @@ import { railReuseOptions } from '../src/engine/rails.ts'
 import { makeRoutingNetwork, routesFrom } from '../src/engine/routing.ts'
 import { loadGame, saveGame } from '../src/engine/save.ts'
 import { advanceGame, newGame, SAVE_VERSION } from '../src/engine/simulation.ts'
+import { applyClockSnapshot, clockSnapshot } from '../src/engine/simulationMessages.ts'
 import { buildStationNetwork, stationOperatingState, stationPassengerCounts } from '../src/engine/stations.ts'
 import { pointOnTrack, radiusStatus, trackCurves, trackLength, trackStraight, unitsToMeters } from '../src/engine/track.ts'
 import type { GameState, LineDesign, Point, TrackMethod } from '../src/engine/types.ts'
 import { curveRadiusText } from '../src/ui/format.ts'
 import { layoutStationLabels, stationPositionIndex } from '../src/ui/stationMap.ts'
+import { trackMapIndex } from '../src/ui/trackMap.ts'
 
 const city = getCity(HONG_KONG)
 const fresh = () => newGame('career', HONG_KONG)
@@ -59,6 +61,34 @@ test('Hong Kong uses a metre grid, real terrain and shore, and audited footprint
   assert.ok(elevationAt({ x: 490, y: 1120 }) > 210)
   assert.equal(hongKong.map.buildingHeights.surveyed, 45_280)
   assert.ok(hongKong.map.tiles.length > 20)
+})
+
+test('the worker update preserves geometry and yields the same running save as the engine', () => {
+  let engine = railway(central, tsimShaTsui)
+  let display = engine
+  for (let i = 0; i < 40; i++) {
+    engine = advanceGame(engine, 1)
+    const update = structuredClone(clockSnapshot(engine))
+    assert.equal('stations' in update || 'lines' in update || 'infrastructure' in update, false)
+    const applied = applyClockSnapshot(display, update)
+    assert.equal(applied.stations, display.stations)
+    assert.equal(applied.infrastructure, display.infrastructure)
+    assert.equal(applied.lines[0].track, display.lines[0].track)
+    assert.deepEqual(applied, engine)
+    display = applied
+  }
+})
+
+test('track hit testing uses the same alignment, directions and crossing ties after spatial culling', () => {
+  let game = railway(central, tsimShaTsui, 0)
+  game = act(game, { type: 'saveLine', design: { ...plan(central, admiralty), stops: [game.stations[0].id, 'b'], proposed: { b: admiralty } } })
+  const indexed = trackMapIndex(game.lines)
+  for (const line of game.lines) for (const section of allTrack(line)) for (const fraction of [0, .13, .51, .96, 1]) {
+    const point = pointOnTrack(section.pieces, trackLength(section.pieces) * fraction)
+    assert.ok(point)
+    assert.deepEqual(indexed(point, .01), trackHits(game.lines, point, .01))
+  }
+  assert.deepEqual(indexed({ x: 20, y: 20 }, 5), [])
 })
 
 test('the real HKU station and campus entrance have separate bilingual names from Shek Tong Tsui Market', () => {

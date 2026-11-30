@@ -1,17 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { Building2, Compass, Hand, Layers3, Map as MapIcon, Minus, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getCity, districtAt, minuteOfDay, populationOf } from '../engine/city.ts'
 import { relocationQuote } from '../engine/actions.ts'
-import { allTrack, openEndOf, sectionKey, trackHits } from '../engine/alignment.ts'
+import { allTrack, openEndOf, sectionKey } from '../engine/alignment.ts'
 import { canAfford, HKD } from '../engine/economy.ts'
 import { clamp, distance } from '../engine/geometry.ts'
 import { existingMtrStationAt } from '../engine/hongKong.ts'
 import { stationPreview, stationRadius, stationSiteError, waitingAt } from '../engine/network.ts'
-import { quoteInsertion, quoteLine, roundPoint, selectableInsertions, waterTrackEnds } from '../engine/planning.ts'
+import { quoteInsertion, quoteLine, roundPoint, waterTrackEnds } from '../engine/planning.ts'
 import { railUsers } from '../engine/rails.ts'
 import { layers } from '../engine/save.ts'
+import type { GraphicsQuality } from '../engine/save.ts'
 import type { StationNetwork } from '../engine/stations.ts'
 import { curveSpeedKmh, ENGINEERING, minimumRadius, nearestOnTrack, offsetTrackPath, pieceTangent, radiusStatus, tangentsAgree, trackColors,
   trackCurves, trackLength, trackPath, unitsToMeters } from '../engine/track.ts'
@@ -23,6 +24,7 @@ import { BaseMap, layerColors } from './BaseMap.tsx'
 import { cartography } from './cartography.ts'
 import { DrawControls, EngineeringLegend, MethodSelector } from './Engineering.tsx'
 import { curveRadiusText, gameMoney, lineCode, lineLabel, number, stationLabel, stationNameAt, trainCode } from './format.ts'
+import { graphics } from './graphics.ts'
 import { HongKongAnalysis } from './HongKongAnalysis.tsx'
 import { HongKongMap } from './HongKongMap.tsx'
 import { StationLayer } from './StationLayer.tsx'
@@ -31,6 +33,8 @@ import type { Rect } from './stationMap.ts'
 import { appendDraftStop, appendHongKongStop, draftDesign, draftPosition, editControl, moveDraftStation, placesHongKongStation,
   replaceDraftStop } from './interaction.ts'
 import type { ControlSelection, LineDraft, MapTarget, Selection, Tool } from './interaction.ts'
+import type { PerformanceStats } from './performanceStats.ts'
+import { sectionPath, trackMapIndex, visibleTrackIndex } from './trackMap.ts'
 
 interface Props {
   game: GameState
@@ -39,6 +43,8 @@ interface Props {
   layer: Layer
   setLayer: (layer: Layer) => void
   flat: boolean
+  quality: GraphicsQuality
+  stats?: PerformanceStats
   toggleView: () => void
   tool: Tool
   selected: Selection
@@ -59,11 +65,13 @@ interface Props {
 }
 
 interface Camera extends Point { zoom: number }
+interface Hover { world: Point; screen: Point; shift: boolean; stationId?: string }
 type Gesture = { x: number; y: number; camera: Camera; pointer: number; kind: 'pan' | 'draw' | 'edit'; last?: string;
   station?: string; control?: ControlSelection; moved?: boolean }
 const extent = (city: { width: number; height: number }): Camera => ({ x: city.width * 0.5, y: city.height * 0.5, zoom: 1 })
+const emptyStations: Station[] = []
 
-export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLayer, flat, toggleView, tool, selected, draft, draftQuote, insertionPoint,
+export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLayer, flat, quality, stats, toggleView, tool, selected, draft, draftQuote, insertionPoint,
   stationMethod, setStationMethod, clickMap, addStop, chooseDraftLine, commitLine, cancelDraft, smooth, toggleControl, setDraftPlacement,
   draftMethod }: Props) {
   const { t, i18n } = useTranslation()
@@ -78,17 +86,50 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   const gesture = useRef<Gesture | undefined>(undefined)
   const [size, setSize] = useState({ width: 1100, height: 660 })
   const [camera, setCamera] = useState<Camera>(() => extent(city))
-  const [hover, setHover] = useState<{ world: Point; screen: Point; shift: boolean }>()
+  const cameraTarget = useRef(camera)
+  const frame = useRef(0)
+  const pending = useRef<{ camera?: Camera; hover?: () => void }>({})
+  const zoomTimer = useRef(0)
+  const [hover, setHover] = useState<Hover>()
   const [focusedStation, setFocusedStation] = useState<string>()
   const [panning, setPanning] = useState(false)
+  const [zooming, setZooming] = useState(false)
+  const moving = panning || zooming
   const baseScale = hongKong ? Math.max(size.width / (city.width * 1.33), size.height / (city.height * .95)) :
     Math.max(size.width / (city.width + 18), size.height / (city.height + 18))
   const scale = baseScale * camera.zoom
   const left = camera.x - size.width / scale / 2
   const top = camera.y - size.height / scale / 2
-  const screenTransform = useRef({ scale, left, top, width: size.width, height: size.height })
-  screenTransform.current = { scale, left, top, width: size.width, height: size.height }
+  const screenTransform = useRef({ baseScale, width: size.width, height: size.height })
+  screenTransform.current = { baseScale, width: size.width, height: size.height }
   const stationView = useMemo(() => ({ left, top, scale, width: size.width, height: size.height }), [left, top, scale, size])
+  const viewBounds = useMemo(() => ({ left: left - 32 / scale, top: top - 32 / scale,
+    right: left + (size.width + 32) / scale, bottom: top + (size.height + 32) / scale }), [left, top, scale, size])
+
+  const flushInput = useCallback(() => {
+    if (frame.current) cancelAnimationFrame(frame.current)
+    frame.current = 0
+    const changes = pending.current
+    pending.current = {}
+    if (changes.camera) setCamera(changes.camera)
+    changes.hover?.()
+  }, [])
+  const scheduleInput = useCallback(() => {
+    if (!frame.current) frame.current = requestAnimationFrame(flushInput)
+  }, [flushInput])
+  const clearHover = useCallback(() => {
+    pending.current.hover = undefined
+    setHover(undefined)
+  }, [])
+  const noteZoom = useCallback(() => {
+    setZooming(true)
+    window.clearTimeout(zoomTimer.current)
+    zoomTimer.current = window.setTimeout(() => setZooming(false), 150)
+  }, [])
+  useEffect(() => () => {
+    if (frame.current) cancelAnimationFrame(frame.current)
+    window.clearTimeout(zoomTimer.current)
+  }, [])
 
   useEffect(() => {
     const view = viewport.current
@@ -108,24 +149,34 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
       const rect = map.getBoundingClientRect()
       const x = event.clientX - rect.left
       const y = event.clientY - rect.top
-      const transform = screenTransform.current
-      setCamera((current) => {
-        const zoom = clamp(current.zoom * Math.exp(-clamp(event.deltaY, -85, 85) * 0.0038), 0.47, maximumZoom)
-        const delta = 1 - current.zoom / zoom
-        return { x: current.x + (x - transform.width / 2) / transform.scale * delta,
-          y: current.y + (y - transform.height / 2) / transform.scale * delta, zoom }
-      })
-      setHover(undefined)
+      const { baseScale, width, height } = screenTransform.current
+      const current = cameraTarget.current
+      const zoom = clamp(current.zoom * Math.exp(-clamp(event.deltaY, -85, 85) * 0.0038), .47, maximumZoom)
+      if (zoom === current.zoom) return
+      const delta = (1 - current.zoom / zoom) / (baseScale * current.zoom)
+      cameraTarget.current = pending.current.camera = {
+        x: current.x + (x - width / 2) * delta, y: current.y + (y - height / 2) * delta, zoom,
+      }
+      clearHover()
+      noteZoom()
+      scheduleInput()
     }
     map.addEventListener('wheel', wheel, { passive: false })
     return () => map.removeEventListener('wheel', wheel)
-  }, [maximumZoom])
+  }, [maximumZoom, clearHover, noteZoom, scheduleInput])
 
-  const zoomBy = (factor: number) => {
-    setCamera((current) => ({ ...current, zoom: clamp(current.zoom * factor, 0.47, maximumZoom) }))
-    setHover(undefined)
+  function setView(next: Camera) {
+    cameraTarget.current = next
+    pending.current.camera = undefined
+    clearHover()
+    setCamera(next)
   }
-  const reset = () => { setCamera(extent(city)); setHover(undefined) }
+  function zoomBy(factor: number) {
+    const current = cameraTarget.current
+    noteZoom()
+    setView({ ...current, zoom: clamp(current.zoom * factor, .47, maximumZoom) })
+  }
+  const reset = () => setView(extent(city))
   const stations = useMemo(() => new Map(game.stations.map((station) => [station.id, station])), [game.stations])
   const activateStation = useCallback((id: string) => {
     if (tool === 'line') addStop(id)
@@ -153,16 +204,35 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
           const track = mapLines.infrastructure?.[rail.id]
           return track && !sharedIds.has(rail.id) ? [track] : []
         }) : [section])
-      return { line, sections, independent, path: independent.map((section) => trackPath(section.pieces)).join('') }
-    }).sort((a, b) => Number(highlightedLines.has(a.line.id)) - Number(highlightedLines.has(b.line.id)))
-  }, [mapLines, sharedRails, highlightedLines])
-  const trains = game.trains.flatMap((train) => {
+      return { line, sections, independent }
+    })
+  }, [mapLines, sharedRails])
+  const hitsAt = useMemo(() => trackMapIndex(mapLines.lines), [mapLines])
+  const drawableSections = useMemo(() => [...new Set([...alignments.flatMap(({ sections, independent }) => [...sections, ...independent]),
+    ...sharedRails.map(({ section }) => section)])], [alignments, sharedRails])
+  const queryTracks = useMemo(() => visibleTrackIndex(drawableSections), [drawableSections])
+  const visibleTrack = useMemo(() => queryTracks(viewBounds), [queryTracks, viewBounds])
+  const visibleAlignments = useMemo(() => alignments.flatMap(({ line, sections, independent }) => {
+    const visible = independent.filter((section) => visibleTrack.has(section))
+    const visibleSections = sections.filter((section) => visibleTrack.has(section))
+    return visible.length || visibleSections.length ?
+      [{ line, sections: visibleSections, independent: visible, allIndependent: independent, path: visible.map(sectionPath).join('') }] : []
+  }).sort((a, b) => Number(highlightedLines.has(a.line.id)) - Number(highlightedLines.has(b.line.id))),
+  [alignments, visibleTrack, highlightedLines])
+  const sharedDisplay = useMemo(() => sharedRails.map((entry) => {
+    const lane = Math.min(4, 16 / entry.lines.length)
+    const bands = entry.lines.map((_, index) => offsetTrackPath(entry.section.pieces, (index - (entry.lines.length - 1) / 2) * lane / scale))
+    return { ...entry, lane, bands }
+  }), [sharedRails, scale])
+  const trains = useMemo(() => game.trains.flatMap((train) => {
     const line = lineById.get(train.lineId)
     const point = line && train.active && !line.suspended ? trainPosition(train, line, stations) : undefined
     return line && point ? [{ train, line, point }] : []
-  })
+  }), [game.trains, lineById, stations])
+  const visibleTrains = useMemo(() => trains.filter(({ point }) => point.x >= viewBounds.left && point.x <= viewBounds.right &&
+    point.y >= viewBounds.top && point.y <= viewBounds.bottom), [trains, viewBounds])
   const stationIndex = useMemo(() => stationPositionIndex(game.stations, draft?.stationMoves), [game.stations, draft?.stationMoves])
-  const handles = draft?.kind === 'edit' ? (draftQuote?.rows ?? []).flatMap(({ section, reused }) => {
+  const handles = useMemo(() => draft?.kind === 'edit' ? (draftQuote?.rows ?? []).flatMap(({ section, reused }) => {
     const key = sectionKey(section.from, section.to)
     if (reused && !lineById.get(draft.id ?? '')?.track.some((entry) => entry.from === section.from && entry.to === section.to)) return []
     const controls = section.controls.map((point, index) => ({ point, key, index }))
@@ -171,7 +241,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
     }
     return controls
   }) : draft ? [...Object.entries(draft.controls).flatMap(([key, points]) => points.map((point, index) => ({ key, point, index }))),
-    ...draft.pending.map((point, index) => ({ key: 'pending', point, index }))] : []
+    ...draft.pending.map((point, index) => ({ key: 'pending', point, index }))] : [], [draft, draftQuote, lineById, hongKong])
 
   function selectableControl(point: Point) {
     let nearest: typeof handles[number] | undefined
@@ -183,14 +253,13 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
     return nearest
   }
 
-  function coordinates(event: ReactPointerEvent<SVGSVGElement>) {
-    const map = event.currentTarget
+  function coordinates(map: SVGSVGElement, clientX: number, clientY: number, shift: boolean): Hover {
     const bounds = map.getBoundingClientRect()
-    const screen = { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
+    const screen = { x: clientX - bounds.left, y: clientY - bounds.top }
     const transform = map.getScreenCTM()
-    const world = transform ? new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse()) :
+    const world = transform ? new DOMPoint(clientX, clientY).matrixTransform(transform.inverse()) :
       { x: left + screen.x / scale, y: top + screen.y / scale }
-    return { screen, world: { x: world.x, y: world.y }, shift: event.shiftKey }
+    return { screen, world: { x: world.x, y: world.y }, shift }
   }
 
   function stationAt(point: Point, precise = false): Station | undefined {
@@ -220,7 +289,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
     if (station) return { type: 'station', id: station.id }
     const train = trains.find((entry) => distance(point, entry.point) <= 12 / scale)
     if (train) return { type: 'train', id: train.train.id }
-    const hit = trackHits(game.lines, point, 9 / scale)[0]
+    const hit = hitsAt(point, 9 / scale)[0]
     const shared = sharedRails.find(({ section }) => (nearestOnTrack(section.pieces, point)?.distance ?? Infinity) <= (hit?.distance ?? 9 / scale) + 0.01)
     if (shared) return { type: 'track', id: shared.id }
     if (hit) return { type: 'line', id: hit.lineId }
@@ -228,9 +297,14 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
     return district.score < 1.23 ? { type: 'district', id: district.area.id } : undefined
   }
 
+  function insertionHits(point: Point) {
+    const primary = hitsAt(point, 11 / scale)[0]
+    return primary ? hitsAt(primary.point, .012) : []
+  }
+
   function pointerDown(event: ReactPointerEvent<SVGSVGElement>) {
     if (event.button > 2 || gesture.current) return
-    const point = coordinates(event).world
+    const point = coordinates(event.currentTarget, event.clientX, event.clientY, event.shiftKey).world
     const primary = event.button === 0 && !event.shiftKey && !draft?.control
     const control = primary && tool === 'line' && !(hongKong && placesHongKongStation(draft)) ? selectableControl(point) : undefined
     const marker = primary && (tool === 'line' || tool === 'move') && !control ? stationAt(point) : undefined
@@ -240,26 +314,39 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
       hongKong && draft?.kind === 'edit' && draft.stops.includes(marker.id)) ? marker.id : undefined)
     const kind = control || movable ? 'edit' : marker && tool === 'line' ? 'draw' : 'pan'
     event.currentTarget.focus({ preventScroll: true })
-    gesture.current = { x: event.clientX, y: event.clientY, camera, pointer: event.pointerId, kind, last: marker?.id, station: movable, control }
+    gesture.current = { x: event.clientX, y: event.clientY, camera: cameraTarget.current, pointer: event.pointerId,
+      kind, last: marker?.id, station: movable, control }
     event.currentTarget.setPointerCapture(event.pointerId)
     if (kind === 'draw' && marker) addStop(marker.id)
   }
 
+  function queueHover(event: ReactPointerEvent<SVGSVGElement>, measured?: Hover) {
+    const { currentTarget, clientX, clientY, shiftKey } = event
+    pending.current.hover = () => {
+      const location = measured ?? coordinates(currentTarget, clientX, clientY, shiftKey)
+      if (tool === 'select' && layer !== 'engineering') {
+        const id = stationAt(location.world)?.id
+        setHover((previous) => id === previous?.stationId ? previous : id ? { ...location, stationId: id } : undefined)
+      } else setHover(location)
+    }
+    scheduleInput()
+  }
+
   function pointerMove(event: ReactPointerEvent<SVGSVGElement>) {
-    const location = coordinates(event)
     const current = gesture.current
     if (!current) {
-      setHover(location)
+      queueHover(event)
       return
     }
     if (current.pointer !== event.pointerId) return
     if (current.kind === 'edit') {
       current.moved ||= Math.hypot(event.clientX - current.x, event.clientY - current.y) >= (current.control ? 2 : 4)
-      setHover(location)
+      queueHover(event)
       return
     }
     if (current.kind === 'draw') {
-      setHover(location)
+      const location = coordinates(event.currentTarget, event.clientX, event.clientY, event.shiftKey)
+      queueHover(event, location)
       const station = stationAt(location.world, location.shift)
       if (station && station.id !== current.last) {
         current.last = station.id
@@ -269,13 +356,18 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
     }
     const dx = event.clientX - current.x
     const dy = event.clientY - current.y
-    if (!panning && Math.hypot(dx, dy) < 5) return
-    setPanning(true)
-    setHover(undefined)
-    setCamera({ ...current.camera,
-      x: clamp(current.camera.x - dx / scale, -city.width * 0.2, city.width * 1.2),
-      y: clamp(current.camera.y - dy / scale, -city.height * 0.2, city.height * 1.2),
-    })
+    if (!current.moved) {
+      if (Math.hypot(dx, dy) < 5) return
+      current.moved = true
+      setPanning(true)
+      clearHover()
+    }
+    const panScale = baseScale * current.camera.zoom
+    cameraTarget.current = pending.current.camera = { ...current.camera,
+      x: clamp(current.camera.x - dx / panScale, -city.width * .2, city.width * 1.2),
+      y: clamp(current.camera.y - dy / panScale, -city.height * .2, city.height * 1.2),
+    }
+    scheduleInput()
   }
 
   function pointerUp(event: ReactPointerEvent<SVGSVGElement>, cancelled = false) {
@@ -283,15 +375,20 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
     if (!current || current.pointer !== event.pointerId) return
     gesture.current = undefined
     setPanning(false)
+    pending.current.hover = undefined
+    if (pending.current.camera) flushInput()
     if (!cancelled && current.kind === 'edit' && current.moved) {
-      clickMap({ point: coordinates(event).world, draggedStation: current.station, draggedControl: current.control })
+      clickMap({ point: coordinates(event.currentTarget, event.clientX, event.clientY, event.shiftKey).world,
+        draggedStation: current.station, draggedControl: current.control })
       return
     }
-    if (cancelled || current.kind === 'draw' || event.button !== 0 ||
+    if (cancelled || current.kind === 'draw' || current.kind === 'pan' && current.moved || event.button !== 0 ||
         Math.hypot(event.clientX - current.x, event.clientY - current.y) >= 5) return
-    const { world } = coordinates(event)
+    const location = coordinates(event.currentTarget, event.clientX, event.clientY, event.shiftKey)
+    if (tool !== 'select') setHover(location)
+    const { world } = location
     const selection = targetAt(world, event.shiftKey)
-    const hits = tool === 'station' && selection?.type !== 'station' ? selectableInsertions(game, world, 11 / scale) : []
+    const hits = tool === 'station' && selection?.type !== 'station' ? insertionHits(world) : []
     clickMap({ point: world, selection, shift: event.shiftKey, control: selectableControl(world),
       trackPoint: hits[0]?.point, trackLines: hits.map((hit) => hit.lineId), surveyTolerance: Math.min(11, 14 / scale) })
   }
@@ -299,7 +396,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   const hoveredStation = hover && !panning ? stationAt(hover.world, hover.shift) : undefined
   const placingStation = hongKong && placesHongKongStation(draft, hover?.shift)
   const hoverSiteError = hongKong && hover && tool !== 'select' ? stationSiteError(city, hover.world) : undefined
-  const trackInsertion = hover && tool === 'station' && !hoveredStation && !hoverSiteError ? selectableInsertions(game, hover.world, 11 / scale) : []
+  const trackInsertion = hover && tool === 'station' && !hoveredStation && !hoverSiteError ? insertionHits(hover.world) : []
   const previewPoint = insertionPoint ?? trackInsertion[0]?.point ?? (hover && hongKong ? roundPoint(hover.world) : hover?.world)
   const preview = previewPoint && (tool === 'move' || tool === 'station' && !hoveredStation)
     ? stationPreview(city, game, previewPoint, tool === 'move' ? selectedStation?.id : undefined,
@@ -336,7 +433,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   const hoverQuote = hoverDraft ? quoteLine(game, draftDesign(game, hoverDraft), oldDraftLine) : undefined
   const drawnQuote = hoverQuote ?? draftQuote
   const drawnDraft = hoverDraft ?? draft
-  const plannedStations = drawnQuote?.newStations.filter((station) => station.id !== ghostId) ?? []
+  const plannedStations = drawnQuote?.newStations.filter((station) => station.id !== ghostId) ?? emptyStations
   const candidatePosition = draft && hover && (!hongKong || placingStation) && !panning && !draft.control && !hoveredStation && !dragging
     ? roundPoint(hoverDraft?.proposed[ghostId] ?? hover.world) : undefined
   const candidateSiteError = candidatePosition && (hoverSiteError ?? stationSiteError(city, candidatePosition))
@@ -350,9 +447,9 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   }
   const ghostStation = hongKong ? (candidateName || candidateSiteError ? candidatePosition : undefined) : hoverDraft?.proposed[ghostId]
   const engineeringHit = hover && layer === 'engineering' && tool === 'select'
-    ? trackHits(game.lines, hover.world, 12 / scale)[0] : undefined
+    ? hitsAt(hover.world, 12 / scale)[0] : undefined
   const inspectionMethod = engineeringHit?.section.method ?? engineeringHit?.section.pieces[0].method
-  const roadVisible = scale >= 0.49
+  const roadVisible = scale >= .49 * graphics[quality].streetScale && !moving
   const markerSize = hongKong ? 6.7 / scale : Math.max(6.5, 7.2 / scale)
   const districts = hongKong ? [] : cartography(city).districtDrawings
   const hour = minuteOfDay(game.minute) / 60
@@ -363,14 +460,28 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   const candidateAnchor = hover && hover.screen.x < 80 ? 'start' : hover && hover.screen.x > size.width - 80 ? 'end' : 'middle'
   const draftLabelPoints = draft ? draft.stops.map((id) => draft.proposed[id]).filter(Boolean) : []
   if (candidateName && candidatePosition) draftLabelPoints.push(candidatePosition)
-  const visibleIndex = useMemo(() => hoverDraft?.stationMoves !== draft?.stationMoves && hoverDraft?.stationMoves ?
-    stationPositionIndex(game.stations, hoverDraft.stationMoves) : stationIndex,
-  [stationIndex, game.stations, hoverDraft?.stationMoves, draft?.stationMoves])
+  const dragStation = dragging?.station
+  const dragPosition = dragStation ? hoverDraft?.stationMoves?.[dragStation] : undefined
   const visibleStations = useMemo(() => {
     const padding = 46 / scale
-    return visibleIndex.inView({ left: left - padding, right: left + size.width / scale + padding,
-      top: top - padding, bottom: top + size.height / scale + padding }).sort((a, b) => a.order - b.order)
-  }, [visibleIndex, left, top, scale, size])
+    const bounds = { left: left - padding, right: left + size.width / scale + padding, top: top - padding, bottom: top + size.height / scale + padding }
+    const nearby = stationIndex.inView(bounds)
+    if (dragStation && dragPosition) {
+      const entry = stationIndex.byId.get(dragStation)
+      const index = nearby.findIndex(({ station }) => station.id === dragStation)
+      if (index >= 0) nearby.splice(index, 1)
+      if (entry && dragPosition.x >= bounds.left && dragPosition.x <= bounds.right && dragPosition.y >= bounds.top && dragPosition.y <= bounds.bottom) {
+        nearby.push({ ...entry, point: dragPosition })
+      }
+    }
+    return nearby.sort((a, b) => a.order - b.order)
+  }, [stationIndex, left, top, scale, size, dragStation, dragPosition])
+  useLayoutEffect(() => {
+    if (!stats) return
+    if (!hongKong) stats.canvas = undefined
+    stats.railway = { visible: visibleStations.length + visibleTrack.size + visibleTrains.length,
+      total: game.stations.length + drawableSections.length + game.trains.length }
+  }, [stats, hongKong, visibleStations, visibleTrack, visibleTrains, game.stations.length, drawableSections, game.trains.length])
   const focusStation = focusedStation ? stations.get(focusedStation) : undefined
   const inspectedStation = !panning && !dragging && (tool === 'select' || tool === 'line') ?
     focusStation ?? hoveredStation ?? selectedStation : undefined
@@ -430,14 +541,16 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   }
 
   return <div className={'city-map tool-' + tool + (panning ? ' is-panning' : '')} ref={viewport}>
-    {hongKong && <HongKongMap left={left} top={top} scale={scale} width={size.width} height={size.height} flat={flat}/>}
+    {hongKong && <HongKongMap left={left} top={top} scale={scale} width={size.width} height={size.height}
+      flat={flat} moving={moving} quality={quality} stats={stats}/>}
     <svg ref={svg} className="city-map-svg" data-testid="city-map" aria-label={t('map.name')} role="group" tabIndex={0}
       viewBox={[left, top, size.width / scale, size.height / scale].join(' ')}
       onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp}
-      onPointerCancel={(event) => pointerUp(event, true)} onPointerLeave={() => setHover(undefined)}
+      onPointerCancel={(event) => pointerUp(event, true)} onPointerLeave={clearHover}
       onContextMenu={(event) => event.preventDefault()}>
       {!hongKong && <BaseMap city={city} development={game.growth} detail={roadVisible} flat={flat}/>}
-      {night > 0 && <rect x={left} y={top} width={size.width / scale} height={size.height / scale} fill="#344c6b" opacity={night} pointerEvents="none" />}
+      {night > 0 && <rect x={left} y={top} width={size.width / scale} height={size.height / scale} fill="#344c6b"
+        opacity={night * graphics[quality].night} pointerEvents="none" />}
       {hongKong ? <HongKongAnalysis layer={layer} hour={Math.floor(game.minute / 60)} stations={game.stations} served={reach.served}
         zone={selected?.type === 'district' ? selected.id : undefined} station={selectedStation}
         preview={preview && !previewError ? previewPoint : undefined}/> :
@@ -464,7 +577,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
       {!hongKong && selected?.type === 'district' && <path pointerEvents="none" d={districts.find((area) => area.id === selected.id)?.land}
         fill="#2c8c76" fillOpacity="0.09" stroke="#2b7c6d" strokeDasharray="6 4" strokeWidth="2" />}
       <g className="rail-overlay" pointerEvents="none">
-        {alignments.map(({ line, sections, independent, path }) => {
+        {visibleAlignments.map(({ line, sections, independent, allIndependent, path }) => {
           const highlight = highlightedLines.has(line.id)
           const dim = draft ? draft.id === line.id ? 0.24 : 0.56 : selectedStation && highlightedLines.size && !highlight ? .57 : 1
           const daily = game.hongKong?.lineActivity[line.id]?.boarded ?? 0
@@ -473,8 +586,9 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
             <path d={path} stroke="#f9fcf5" strokeWidth={highlight ? 12 : 9.5} vectorEffect="non-scaling-stroke" />
             {layer !== 'engineering' ? <path data-testid="committed-track" data-line={line.id} data-highlighted={highlight} d={path}
               stroke={line.color} strokeWidth={activeWidth} vectorEffect="non-scaling-stroke" strokeDasharray={!line.track.length || line.suspended ? '6 4' : undefined} /> :
-              independent.map((section, index) => {
-                const following = independent[index + 1] ?? (line.circular ? independent[0] : undefined)
+              independent.map((section) => {
+                const index = allIndependent.indexOf(section)
+                const following = allIndependent[index + 1] ?? (line.circular ? allIndependent[0] : undefined)
                 const junction = following && !tangentsAgree(pieceTangent(section.pieces.at(-1)!, true), pieceTangent(following.pieces[0]))
                 const legacyCurve = section.legacy && minimumRadius(section.pieces) === 0
                 return <g key={sectionKey(section.from, section.to)}>
@@ -486,14 +600,13 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
                 </g>
               })}
             {layer !== 'engineering' && line.track.length > 0 && sections.filter(openEndOf).map((section) =>
-              <path key={sectionKey(section.from, section.to)} d={trackPath(section.pieces)} stroke="#fffff3" strokeOpacity=".87"
+              <path key={sectionKey(section.from, section.to)} d={sectionPath(section)} stroke="#fffff3" strokeOpacity=".87"
                 strokeDasharray="3 5" strokeWidth="1.45" vectorEffect="non-scaling-stroke"/>)}
             {draft?.id !== line.id && sections.flatMap(waterEndMarkers)}
           </g>
         })}
-        {sharedRails.map(({ id, section, lines }) => {
+        {sharedDisplay.filter(({ section }) => visibleTrack.has(section)).map(({ id, section, lines, lane, bands }) => {
           const highlight = selected?.type === 'track' && selected.id === id || lines.some((line) => highlightedLines.has(line.id))
-          const lane = Math.min(4, 16 / lines.length)
           return <g key={id} role="button" tabIndex={0} aria-label={t('service.sharedTrack')} data-testid="shared-track"
             data-track={id} onKeyDown={(event) => {
               if (event.key !== 'Enter' && event.key !== ' ') return
@@ -501,8 +614,8 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
               event.stopPropagation()
               clickMap({ point: section.pieces[0].from, selection: { type: 'track', id } })
             }} fill="none" strokeLinecap="round" opacity={draft ? .64 : selectedStation && highlightedLines.size && !highlight ? .57 : 1}>
-            <path d={trackPath(section.pieces)} stroke={highlight ? '#daf0dc' : '#fbfcf4'} strokeWidth={lane * lines.length + (highlight ? 8 : 4)} vectorEffect="non-scaling-stroke" />
-            {lines.map((line, index) => <path key={line.id} d={offsetTrackPath(section.pieces, (index - (lines.length - 1) / 2) * lane / scale)}
+            <path d={sectionPath(section)} stroke={highlight ? '#daf0dc' : '#fbfcf4'} strokeWidth={lane * lines.length + (highlight ? 8 : 4)} vectorEffect="non-scaling-stroke" />
+            {lines.map((line, index) => <path key={line.id} d={bands[index]}
               stroke={line.color} strokeWidth={lane - (highlightedLines.has(line.id) ? 0 : .65)} vectorEffect="non-scaling-stroke"
               data-service={line.id} data-highlighted={highlightedLines.has(line.id)}/>)}
           </g>
@@ -556,7 +669,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
               fontSize={11 / scale} className={'station-name curve-label' + (restricted ? ' restricted' : '')}>{text}</text>
           </g>
         }))}
-        {trains.map(({ train, line }) =>
+        {visibleTrains.map(({ train, line }) =>
           <AnimatedTrain key={train.id} train={train} line={line} station={stations.get(line.stops[train.at])!} scale={scale}/>)}
       </g>
       {previewPoint && preview && <g pointerEvents="none" transform={'translate(' + previewPoint.x + ' ' + previewPoint.y + ')'}>
@@ -569,9 +682,10 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
         pointerEvents="none" className="station-name" fontSize={12 / scale} vectorEffect="non-scaling-stroke"
         data-testid="draft-station-preview-name">{candidateName}</text>}
       <StationLayer visible={visibleStations} network={stationNetwork} lineById={lineById} game={game}
-        draft={draft} interchanges={drawnQuote?.interchanges} selectedId={selectedStation?.id} focusId={focusedStation}
+        draft={draft} interchanges={drawnQuote?.interchanges.length ? drawnQuote.interchanges : undefined}
+        selectedId={selectedStation?.id} focusId={focusedStation}
         hoverId={!dragging ? hoveredStation?.id : undefined} snapId={snapId} highlightedIds={highlightedStops}
-        view={stationView} night={night > 0} layer={layer} chartColor={chartColor}
+        view={stationView} night={night > 0} moving={moving} glow={graphics[quality].glow} layer={layer} chartColor={chartColor}
         reserves={stationLabels.length ? stationLabels.map((box) => ({
           left: (box.left - left) * scale, right: (box.right - left) * scale,
           top: (box.top - top) * scale, bottom: (box.bottom - top) * scale,
