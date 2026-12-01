@@ -4,8 +4,10 @@ import { cityCoverage, getDistrictAccess, lineLength, servedStationIds, stationC
 import { alignmentMetrics, allTrack, legacyRestricted } from './alignment.ts'
 import { DWELL, TRAIN_SPEED } from './network.ts'
 import { lineRoutes } from './services.ts'
+import { movingService, passengerFleet, plannedBand, terminalRecovery } from './servicePlan.ts'
 import { buildStationNetwork } from './stations.ts'
 import { curveSpeedKmh, ENGINEERING, trackLength, trackProfile } from './track.ts'
+import { serviceProfile } from './trains.ts'
 import type { City, GameState, Line } from './types.ts'
 
 export function networkReach(game: GameState) {
@@ -18,16 +20,21 @@ export function networkReach(game: GameState) {
 export function gameMetrics(game: GameState, reach: ReturnType<typeof networkReach>, stations = buildStationNetwork(game.stations, game.lines)) {
   const city = getCity(game.cityId)
   const { coverage, population, jobs, jobCoverage } = cityCoverage(city, game, reach.active)
+  const planned = cityCoverage(city, game, reach.planned)
   const today = game.today
   const waiting = game.stations.reduce((sum, station) => sum + waitingAt(game, station.id), 0)
-  const operating = new Set(game.lines.filter((line) => !line.suspended).map((line) => line.id))
-  const fleet = game.trains.filter((train) => train.active && operating.has(train.lineId))
+  const byId = new Map(game.lines.map((line) => [line.id, line]))
+  const fleet = game.trains.filter((train) => {
+    const line = byId.get(train.lineId)
+    return line && movingService(line, train, game.minute)
+  })
   const onboard = fleet.reduce((sum, train) => sum + trainLoad(train), 0)
   const trainCongestion = fleet.length ? onboard / fleet.reduce((sum, train) => sum + train.capacity, 0) : 0
   const stationCongestion = game.stations.length
     ? waiting / game.stations.reduce((sum, station) => sum + stationCapacity(station), 0) : 0
   return {
     coverage, population, jobs, jobCoverage, waiting, onboard, fleet: fleet.length,
+    plannedCoverage: planned.coverage, plannedJobCoverage: planned.jobCoverage,
     networkLength: game.infrastructure ? Object.values(game.infrastructure).reduce((sum, section) => sum + trackLength(section.pieces), 0) :
       game.lines.reduce((sum, line) => sum + lineLength(line), 0),
     operatingLines: new Set(fleet.map((train) => train.lineId)).size,
@@ -45,18 +52,21 @@ export function gameMetrics(game: GameState, reach: ReturnType<typeof networkRea
 export function lineDetails(game: GameState, line: Line) {
   const { length: distance, radius } = alignmentMetrics(allTrack(line))
   const trains = game.trains.filter((train) => train.lineId === line.id)
-  const fleet = line.suspended ? [] : trains.filter((train) => train.active)
+  const fleet = line.suspended ? [] : trains.filter(passengerFleet)
   const services = lineRoutes(line).flatMap((route) => (route.circular ? [1, -1] as const : [1] as const).map((direction) => {
-    const assigned = fleet.filter((train) => train.routeId === route.id && (!route.circular || train.direction === direction))
+    const band = plannedBand(game, line, route.id, direction)
+    const available = fleet.filter((train) => train.routeId === route.id &&
+      (!route.circular || (train.loopDirection ?? train.direction) === direction))
+    const assigned = line.operations?.plan ? available.slice(0, band?.trains ?? 0) : available
     const duration = (travelDirection: 1 | -1) => route.track.reduce((sum, section) => {
       const travel = assigned.length ? assigned.reduce((total, train) => total +
-        trackProfile(section, train.speed, travelDirection).duration, 0) / assigned.length :
+        serviceProfile(section, train, travelDirection).duration, 0) / assigned.length :
         trackProfile(section, TRAIN_SPEED, travelDirection).duration
       return sum + travel + DWELL
     }, 0)
     const travel = duration(direction)
-    const cycle = travel + (route.circular ? 0 : duration(-1))
-    const interval = assigned.length ? Math.max(line.headway, cycle / assigned.length) : undefined
+    const cycle = travel + (route.circular ? 0 : duration(-1) + (line.operations?.plan ? 2 * terminalRecovery : 0))
+    const interval = assigned.length ? Math.max(band?.interval ?? line.headway, cycle / assigned.length) : undefined
     const capacity = interval === undefined ? undefined :
       60 * (assigned.reduce((sum, train) => sum + train.capacity, 0) / assigned.length) / interval
     return { routeId: route.id, direction, travel, cycle, interval, capacity }
@@ -68,7 +78,7 @@ export function lineDetails(game: GameState, line: Line) {
     const method = piece.method ?? section.method
     return method ? HKD.methods[method].speedKmh : Infinity
   })))
-  return { distance, trains, services, active: fleet.length, radius: legacy ? 0 : radius,
+  return { distance, trains, services, active: trains.filter((train) => movingService(line, train, game.minute)).length, radius: legacy ? 0 : radius,
     limit: legacy ? undefined : Math.min(curveSpeedKmh(radius), maxSpeed), designSpeed: ENGINEERING.designSpeedKmh, travel, cycle,
     interval, waiting: interval === undefined ? undefined : .5 * interval, capacity, legacy }
 }

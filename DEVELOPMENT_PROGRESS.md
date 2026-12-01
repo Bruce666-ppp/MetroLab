@@ -4,7 +4,7 @@
 
 - Development branch: `codex/hong-kong-core-simulation`.
 - Starting commit: `12e6073cf19cba6eb138f8ec07acb6318d1b00f7`, the verified GitHub Pages release.
-- Current phase: timetable dispatch, actual train movement and station passenger outcomes, following the fleet checkpoint.
+- Current phase: finance breakdown and operating reports, following the dispatch checkpoint.
 - The release already includes Gregorian dates, a wall-clock scheduler, measured old and new speeds, cancellable calendar advances, geographic catchments, historical population anchors, aggregated OD demand, a routing and passenger engine, and the drafting and track editing workflows. The preceding release passed 60 engine tests and two Chromium suites.
 - The primary open issue is the inaugural fleet. A completed line has no automatic vehicle procurement or service plan, so it can accrue upkeep with an empty fleet and attract no rail trips.
 - Data provenance for the baseline is in [Hong Kong historical data](docs/HONG-KONG-HISTORY.md) and [geographic data](docs/HONG-KONG-DATA.md). Published inputs, derived estimates and gameplay assumptions will remain identified.
@@ -18,6 +18,8 @@
 - History and OD verification: six targeted history, demand, mode-shift and fare tests passed and TypeScript passed. The forecast showed the west Island corridor at 98 forward and 4 reverse trips in the modelled morning hour, compared with 5 and 5 on the shorter Kowloon test corridor at the same assumed run time and frequency. These are game estimates. The official control test still reproduces the local weekday and peak totals.
 - Fleet checkpoint: added era-gated vehicle types, formations and platform compatibility, directional operating forecasts, paid automatic procurement, reserve allocation, manual controls and partial locks. Schema 8 preserves owned fleets and allocates a paid fleet to an eligible empty legacy line. Clock messages preserve worker-generated IDs and changed plans.
 - Fleet verification: the six new operations tests and four topology tests passed. TypeScript passed. Tests cover inaugural funding, a one-train budget, a zero-train budget, model availability, platform compatibility, manual settings, legacy round trips and purchasing after scheduled works.
-- Next work: make the trained fleet obey its service hours and phase budgets, model shared directional blocks and terminal dwell, and surface the passenger boarding outcomes and actual running state.
+- Dispatch checkpoint: trains leave terminals by timetable and duty, follow their model's speed profile on the actual track, obey directional shared blocks, reverse at termini and stable outside their assignment. Player and Worker snapshots retain block releases. The map and train inspector read the same position and operation state.
+- Dispatch verification: 13 operations and topology tests passed. They cover scheduled starts and stabling, planned versus operating coverage, actual motion and reversal, fares, shared-block separation, capacity denial, gate counts, actual transfers and passenger conservation. TypeScript passed.
+- Next work: itemise operation and construction accounts, add period comparison and line/station filters, then verify the in-game workflows and performance.
 
 Use [the implementation checklist](IMPLEMENTATION_CHECKLIST.md) to resume from the first unchecked requirement. This log distinguishes prior release results from tests run on this branch.

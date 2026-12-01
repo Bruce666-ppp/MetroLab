@@ -5,6 +5,7 @@ import { distance, isWater, walkDistance } from './geometry.ts'
 import { hongKongStationSiteError, walkCells, walkingMinutes, walkRadius } from './hongKong.ts'
 import { ENGINEERING, kmhToUnitsPerMinute, trackLength } from './track.ts'
 import { routeFor } from './services.ts'
+import { passengerFleet, plannedBand } from './servicePlan.ts'
 import { historicalProfile, historicalZone } from './hkHistory.ts'
 import { serviceOpen } from './works.ts'
 import type { City, Direction, GameState, Line, Point, Station, TrackMethod } from './types.ts'
@@ -89,7 +90,10 @@ export interface DistrictAccess {
 
 export function servedStationIds(game: GameState) {
   const routes = new Map<string, Set<string | undefined>>()
-  for (const train of game.trains) if (train.active) {
+  const byId = new Map(game.lines.map((line) => [line.id, line]))
+  for (const train of game.trains) if (passengerFleet(train)) {
+    const line = byId.get(train.lineId)
+    if (!line || line.operations?.plan && !plannedBand(game, line, train.routeId, train.loopDirection ?? train.direction)?.trains) continue
     const existing = routes.get(train.lineId) ?? new Set()
     existing.add(train.routeId)
     routes.set(train.lineId, existing)

@@ -137,8 +137,12 @@ export interface PassengerGroup {
   egress: number
   legs: Leg[]
   tickets?: { lineId: string; fare: number }[]
+  riddenLines?: string[]
   alternative?: AlternativeMode
   origin?: string
+  entered?: boolean
+  boardingDenied?: boolean
+  reconsiderAfter?: number
 }
 
 export interface Train {
@@ -214,6 +218,10 @@ export interface StationActivity {
   boarded: number
   alighted: number
   transferred?: number
+  entered?: number
+  exited?: number
+  boardingDenied?: number
+  entryDenied?: number
 }
 
 export interface GameState {
@@ -230,6 +238,7 @@ export interface GameState {
   connections?: Record<string, TrackSection>
   archivedLines?: ArchivedLine[]
   trains: Train[]
+  blockReleases?: Record<string, number>
   queues: Record<string, PassengerGroup[]>
   egress: PassengerGroup[]
   growth: Record<string, number>

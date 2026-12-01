@@ -19,6 +19,7 @@ import { advanceGame, newGame } from '../engine/simulation.ts'
 import { addCalendarMonths, CLOCK_INTERVAL_MS, gameMinutesForElapsed } from '../engine/calendar.ts'
 import type { AdvanceMonths, CalendarProgress } from '../engine/calendarAdvance.ts'
 import { workSignature } from '../engine/works.ts'
+import { passengerFleet, servicePeriodKey } from '../engine/servicePlan.ts'
 import { applyClockSnapshot } from '../engine/simulationMessages.ts'
 import type { SimulationRequest, SimulationResponse } from '../engine/simulationMessages.ts'
 import { lineStationIds } from '../engine/services.ts'
@@ -87,9 +88,10 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   const reachedMilestones = useRef(game.milestones.length)
   const performanceStats = useRef<PerformanceStats>({})
 
-  const activeLines = game.trains.filter((train) => train.active).map((train) => train.routeId ?? train.lineId).join('|')
+  const activeLines = game.trains.filter(passengerFleet).map((train) => [train.routeId ?? train.lineId, train.loopDirection].join(':')).join('|')
   const pendingWorks = workSignature(game)
-  const reach = useMemo(() => networkReach(game), [game.stations, activeLines, game.revision, pendingWorks])
+  const servicePeriod = servicePeriodKey(game)
+  const reach = useMemo(() => networkReach(game), [game.stations, activeLines, game.revision, pendingWorks, servicePeriod])
   const stationNetwork = useMemo(() => buildStationNetwork(game.stations, game.lines), [game.stations, game.revision])
   const metrics = gameMetrics(game, reach, stationNetwork)
   const defaultLine = Math.max(0, ...game.lines.map((line) => line.number)) + 1
@@ -321,7 +323,8 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
       return undefined
     }
     const networkEdit = ['buildStation', 'insertStation', 'moveStation', 'removeStation', 'renameStation', 'saveLine', 'removeLine', 'removeSection',
-      'removeBranch', 'saveBranch', 'skipStop', 'removeStationTracks', 'buildConnection', 'removeConnection', 'throughLine', 'interchange', 'upgradeStation'].includes(command.type)
+      'removeBranch', 'saveBranch', 'skipStop', 'removeStationTracks', 'buildConnection', 'removeConnection', 'throughLine', 'interchange',
+      'upgradeStation', 'configureOperations'].includes(command.type)
     if (networkEdit && speed) setSpeed(0)
     if (!speed || networkEdit) pausedUndo.current = [...pausedUndo.current.slice(-39), previous]
     pausedRedo.current = []

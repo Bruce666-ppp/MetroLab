@@ -168,6 +168,10 @@ test('branch trains board only their own journeys, and edits, rail reuse, and sa
   state.minute += 1
   operateTrains(state, 1)
   assert.equal(state.trains[0].loads.length, 0)
+  assert.equal(state.trains[1].phase, 'dwell')
+  assert.equal(state.trains[1].loads.length, 0)
+  state.minute = Math.max(...Object.values(state.blockReleases!))
+  operateTrains(state, 1)
   assert.equal(state.trains[1].loads[0].count, 10)
   assert.deepEqual(applyClockSnapshot(state, structuredClone(clockSnapshot(advanceGame(state, 5)))), advanceGame(state, 5))
 

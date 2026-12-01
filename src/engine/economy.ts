@@ -5,9 +5,9 @@ import { priceScale } from './hkHistory.ts'
 import { railUsers } from './rails.ts'
 import { vehicleResale } from './rollingStock.ts'
 import { lineStationIds, routeFor } from './services.ts'
+import { movingService } from './servicePlan.ts'
 import { allTrack, pieceLength, pointOnPiece } from './track.ts'
 import type { City, GameState, Point, Station, Totals, TrackMethod, TrackPiece, TrackSection, Train } from './types.ts'
-import { serviceOpen } from './works.ts'
 
 export const INITIAL_BUDGET = 20_000_000
 export const TRAIN_PRICE = 520_000
@@ -175,13 +175,13 @@ function operateHongKong(game: GameState) {
   const prices = priceScale(game)
   for (const train of game.trains) {
     const line = lines.get(train.lineId)
-    const running = train.active && line && serviceOpen(line, game.minute, train.routeId)
+    const running = line && movingService(line, train, game.minute)
     if (running) {
       const stops = active.get(line.id) ?? new Set<string>()
       routeFor(line, train.routeId)?.stops.forEach((id) => stops.add(id))
       active.set(line.id, stops)
     }
-    postExpense(game, Math.round(prices * (running ? HKD.crewMinute : HKD.idleTrainMinute)), train.lineId)
+    postExpense(game, Math.round(prices * (running ? train.operatingCost : HKD.idleTrainMinute)), train.lineId)
   }
   const byStation = new Map<string, string[]>()
   const maintenance = new Map<string, number>()

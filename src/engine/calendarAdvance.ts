@@ -17,11 +17,14 @@ function applySample(game: GameState, sample: Sample) {
   const source = sample.state
   const target = game.minute + sample.duration
   const shift = target - source.minute
-  const redate = (group: PassengerGroup) => ({ ...group, started: group.started + shift, readyAt: group.readyAt + shift })
+  const redate = (group: PassengerGroup) => ({ ...group, started: group.started + shift, readyAt: group.readyAt + shift,
+    ...(group.reconsiderAfter === undefined ? {} : { reconsiderAfter: group.reconsiderAfter + shift }) })
   const next: GameState = {
     ...game, minute: target, today: { ...source.today }, carry: { ...source.carry }, stationActivity: structuredClone(source.stationActivity),
     districtDemand: { ...source.districtDemand }, hongKong: structuredClone(source.hongKong),
     trains: source.trains.map((train) => ({ ...train, loads: train.loads.map(redate) })),
+    ...(source.blockReleases ? { blockReleases: Object.fromEntries(Object.entries(source.blockReleases)
+      .filter(([, time]) => time > source.minute).map(([id, time]) => [id, time + shift])) } : {}),
     queues: Object.fromEntries(Object.entries(source.queues).map(([id, groups]) => [id, groups.map(redate)])),
     egress: source.egress.map(redate), lines: game.lines.map((line, i) => ({
       ...line, releaseAt: source.lines[i].releaseAt + shift,
@@ -59,7 +62,8 @@ function sampleKey(game: GameState) {
     operations.reviewAt <= tomorrow.minute) || game.trains.some((train) => train.retiring || train.reassign)) return
   const fleet = game.trains.map((train) => [train.id, train.routeId, train.loopDirection, train.active, train.reserve, train.vehicle?.model]).join('|')
   const plans = game.lines.map(({ operations }) => operations?.reviewAt ?? '').join('|')
-  return profile + ':' + calendarDayType(game, true) + ':' + works + ':' + plans + ':' + fleet
+  return profile + ':' + calendarDayType(game, true) + ':' + calendarDayType({ ...game, minute: game.minute - DAY }, true) +
+    ':' + works + ':' + plans + ':' + fleet
 }
 
 /** Samples exact operating days by historical profile and day type, then replays

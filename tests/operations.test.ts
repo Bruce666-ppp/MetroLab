@@ -2,13 +2,18 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applyAction } from '../src/engine/actions.ts'
 import type { Action } from '../src/engine/actions.ts'
+import { gameMetrics, lineDetails, networkReach } from '../src/engine/analytics.ts'
 import { DAY } from '../src/engine/calendar.ts'
 import { compatibleOrders } from '../src/engine/fleetPlanning.ts'
 import { quoteLine } from '../src/engine/planning.ts'
+import { makeRoutingNetwork, routesFrom } from '../src/engine/routing.ts'
 import { stockAvailable, vehiclePrice } from '../src/engine/rollingStock.ts'
 import { loadGame, saveGame, SAVE_KEY } from '../src/engine/save.ts'
 import { advanceGame, newGame, SAVE_VERSION } from '../src/engine/simulation.ts'
 import { applyClockSnapshot, clockSnapshot } from '../src/engine/simulationMessages.ts'
+import { stationPassengerCounts } from '../src/engine/stations.ts'
+import { nearestOnTrack } from '../src/engine/track.ts'
+import { operateTrains, trainPosition } from '../src/engine/trains.ts'
 import type { GameState, LineDesign } from '../src/engine/types.ts'
 
 const lineDesign: LineDesign = { stops: ['a', 'b'], name: '', color: '#287ab8', circular: false,
@@ -124,4 +129,67 @@ test('scheduled opening buys trains and sends the fleet and plan through the clo
   assert.equal(applied.nextId, opened.nextId)
   assert.deepEqual(applied.lines[0].operations, opened.lines[0].operations)
   assert.equal(applied.lines[0].track, justBefore.lines[0].track)
+})
+
+test('the planned fleet starts at the terminal, runs on its real rail and carries paid journeys', () => {
+  const game = act({ ...opening(), minute: 300 }, build)
+  const closed = advanceGame(game, 44)
+  assert.equal(lineDetails(closed, closed.lines[0]).active, 0)
+  assert.equal(lineDetails(closed, closed.lines[0]).interval, undefined)
+  const physical = gameMetrics(closed, networkReach(closed))
+  assert.ok(physical.plannedCoverage > 0 && physical.plannedJobCoverage > 0)
+  assert.equal(physical.coverage + physical.jobCoverage, 0)
+  const moving = advanceGame(closed, 3)
+  const train = moving.trains.find((entry) => entry.phase === 'travel')!
+  assert.ok(train && !train.parked)
+  const line = moving.lines[0], stations = new Map(moving.stations.map((station) => [station.id, station]))
+  const point = trainPosition(train, line, stations)!
+  assert.ok(point.velocity > 0 && nearestOnTrack(line.track[0].pieces, point)!.distance < .0001)
+  assert.ok(lineDetails(moving, line).capacity! > 0)
+  let reversed = moving
+  for (let i = 0; i < 52 && reversed.trains.every((entry) => entry.direction !== -1); i++) reversed = advanceGame(reversed, .25)
+  assert.ok(reversed.trains.some((entry) => entry.direction === -1 && entry.phase === 'travel'))
+  const worked = advanceGame(moving, 180)
+  assert.ok(worked.today.arrived > 0 && worked.today.fares > 0)
+  assert.ok(worked.hongKong!.lineActivity[line.id].departures > 0)
+  const rest = advanceGame({ ...game, minute: DAY + 35 }, 5)
+  assert.equal(rest.trains.filter((entry) => !entry.parked).length, 0)
+})
+
+test('two directions on the same physical rails can operate, while following trains wait for the occupied block', () => {
+  let game = act(opening(), build)
+  const trunk = game.lines[0], [a, b] = trunk.stops
+  const onward = trunk.track[0].rails!
+  game = act(game, { type: 'saveLine', design: { ...lineDesign, stops: [a, b], proposed: {},
+    reuse: { [a + '|' + b]: onward } } })
+  game = act(game, { type: 'saveLine', design: { ...lineDesign, stops: [b, a], proposed: {},
+    reuse: { [b + '|' + a]: onward.slice().reverse().map((ref) => ({ ...ref, direction: ref.direction === 1 ? -1 : 1 })) } } })
+  game.minute++
+  operateTrains(game, 1)
+  const dispatch = game.lines.map((line) => game.trains.filter((train) => train.lineId === line.id && train.phase === 'travel').length)
+  assert.deepEqual(dispatch, [1, 0, 1])
+  assert.ok(Object.keys(game.blockReleases!).some((key) => key.endsWith(':1')))
+  assert.ok(Object.keys(game.blockReleases!).some((key) => key.endsWith(':-1')))
+})
+
+test('actual station entries and exits remain distinct from boarding, transfer and denial counts', () => {
+  let game = act(opening(), build)
+  const [origin, hub] = game.lines[0].stops
+  game = act(game, { type: 'saveLine', design: { ...lineDesign, stops: [hub, 'c'], proposed: { c: { x: 798.4, y: 722.9 } } } })
+  const first = game.lines[0], second = game.lines[1], destination = second.stops[1]
+  const route = routesFrom(makeRoutingNetwork(game), [{ stationId: origin, minutes: 0 }])([{ stationId: destination, minutes: 0 }])!
+  assert.deepEqual(route.legs.map((leg) => leg.lineId), [first.id, second.id])
+  const capacity = game.trains.find((train) => train.lineId === first.id && train.active)!.capacity
+  game.queues[origin] = [{ ...route, count: capacity + 20, started: game.minute, readyAt: game.minute }]
+  game.today.demand = game.lifetime.demand = capacity + 20
+  const departure = advanceGame(game, 1)
+  assert.equal(stationPassengerCounts(departure, origin).entered, capacity + 20)
+  assert.equal(stationPassengerCounts(departure, origin).boarded, capacity)
+  assert.equal(stationPassengerCounts(departure, origin).boardingDenied, 20)
+  const arrived = advanceGame(departure, 55)
+  assert.ok(stationPassengerCounts(arrived, hub).transferred >= capacity)
+  assert.ok(stationPassengerCounts(arrived, destination).exited >= capacity)
+  assert.ok(arrived.today.arrived >= capacity)
+  const remaining = [...Object.values(arrived.queues).flat(), ...arrived.egress, ...arrived.trains.flatMap((train) => train.loads)]
+  assert.equal(arrived.lifetime.demand, arrived.lifetime.arrived + arrived.lifetime.unmet + remaining.reduce((sum, group) => sum + group.count, 0))
 })

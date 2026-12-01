@@ -206,6 +206,10 @@
     "runAction": "開始運營"
   },
   "station": {
+    "entered": "進站人次",
+    "exited": "出站人次",
+    "boardingDenied": "滿載未能登車",
+    "entryDenied": "車站滿額未能進站",
     "title": "站點",
     "name": "站點名稱",
     "numbered": "{{district}} {{number}} 站",
@@ -300,6 +304,12 @@
     "corridorName": "{{from}}－{{to}}"
   },
   "train": {
+    "loadFactor": "載客率",
+    "held": "在 {{station}} 等候發車",
+    "legacyModel": "舊款車輛",
+    "direction": "行車方向",
+    "nextStation": "下一站",
+    "eta": "預計到站",
     "title": "列車",
     "capacity": "載客容量",
     "load": "當前載客",
@@ -435,6 +445,8 @@
     "control": "放置軌道控制點"
   },
   "operations": {
+    "scheduled": "已有排定班次",
+    "closed": "非營運時段",
     "title": "營運管理",
     "mode": "車隊管理模式",
     "auto": "自動",
@@ -901,6 +913,7 @@
     "childrenEstimate": "15 歲以下人口（估算）",
     "seniorsEstimate": "65 歲及以上人口（估算）",
     "plannedCoverage": "車站步行覆蓋",
+    "plannedJobCoverage": "車站步行範圍內的職位",
     "tripPurpose": "出行目的",
     "allPurposes": "所有目的",
     "odEstimate": "每五分鐘估算出行量與替代交通成本",

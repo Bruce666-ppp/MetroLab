@@ -5,8 +5,9 @@ import { priceScale } from './hkHistory.ts'
 import { DWELL, nextStop, trainLoad, waitingAt, stationCapacity } from './network.ts'
 import type { AccessLink } from './network.ts'
 import { lineRoutes } from './services.ts'
+import { passengerFleet, plannedBand, terminalRecovery } from './servicePlan.ts'
 import { buildStationNetwork } from './stations.ts'
-import { trackProfile } from './track.ts'
+import { serviceProfile } from './trains.ts'
 import type { Direction, GameState, Leg } from './types.ts'
 import { serviceOpen } from './works.ts'
 
@@ -48,7 +49,7 @@ export function makeRoutingNetwork(game: GameState): RoutingNetwork {
   const outgoing = new Map<string, Edge[]>()
   const nodes = buildStationNetwork(game.stations, game.lines)
   const fleetByLine = new Map<string, GameState['trains']>()
-  for (const train of game.trains) if (train.active) {
+  for (const train of game.trains) if (passengerFleet(train)) {
     const fleet = fleetByLine.get(train.lineId) ?? []
     fleet.push(train)
     fleetByLine.set(train.lineId, fleet)
@@ -60,7 +61,10 @@ export function makeRoutingNetwork(game: GameState): RoutingNetwork {
       if (!serviceOpen(line, game.minute, route.id)) continue
       const assigned = line.branches?.length ? fleet.filter((train) => train.routeId === route.id) : fleet
       for (const directions of route.circular ? [[1], [-1]] as const : [[1, -1]] as const) {
-        const service = route.circular ? assigned.filter((train) => train.direction === directions[0]) : assigned
+        const band = plannedBand(game, line, route.id, directions[0])
+        if (line.operations?.plan && !band?.trains) continue
+        const available = route.circular ? assigned.filter((train) => (train.loopDirection ?? train.direction) === directions[0]) : assigned
+        const service = band ? available.slice(0, band.trains) : available
         if (!service.length) continue
         const load = service.reduce((total, train) => total + trainLoad(train) / train.capacity, 0) / service.length
         const segments: Edge[] = []
@@ -71,15 +75,15 @@ export function makeRoutingNetwork(game: GameState): RoutingNetwork {
             if (next < 0 || next >= route.stops.length) continue
             const to = route.stops[next]
             const section = sectionAt(route, i, direction)!
-            const minutes = service.reduce((total, train) => total + trackProfile(section, train.speed, direction).duration, 0) / service.length + DWELL
+            const minutes = service.reduce((total, train) => total + serviceProfile(section, train, direction).duration, 0) / service.length + DWELL
             segments.push({ lineId: line.id, ...(route.id ? { routeId: route.id } : {}), board: from, alight: to, direction, minutes, wait: 0,
               fare: game.hongKong ? line.fare ?? HKD.fare : 0 })
           }
         }
-        const cycle = segments.reduce((sum, segment) => sum + segment.minutes, 0)
+        const cycle = segments.reduce((sum, segment) => sum + segment.minutes, 0) + (band && !route.circular ? terminalRecovery * 2 : 0)
         for (const edge of segments) {
           const crowd = waitingAt(game, edge.board) / stationCapacity(nodes.get(edge.board)!.station)
-          edge.wait = 0.5 * Math.max(line.headway, cycle / service.length) * (1 + 0.5 * clamp(crowd + load, 0, 2))
+          edge.wait = 0.5 * Math.max(band?.interval ?? line.headway, cycle / service.length) * (1 + 0.5 * clamp(crowd + load, 0, 2))
           const neighbors = outgoing.get(edge.board) ?? []
           neighbors.push(edge)
           outgoing.set(edge.board, neighbors)

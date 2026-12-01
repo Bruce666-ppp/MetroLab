@@ -206,6 +206,10 @@
     "runAction": "Start service"
   },
   "station": {
+    "entered": "Station entries",
+    "exited": "Station exits",
+    "boardingDenied": "Denied boarding due to capacity",
+    "entryDenied": "Denied station entry",
     "title": "Station",
     "name": "Station name",
     "numbered": "{{district}} {{number}}",
@@ -300,6 +304,12 @@
     "corridorName": "{{from}} – {{to}}"
   },
   "train": {
+    "loadFactor": "Load factor",
+    "held": "Awaiting departure at {{station}}",
+    "legacyModel": "Legacy train",
+    "direction": "Direction",
+    "nextStation": "Next station",
+    "eta": "Estimated arrival",
     "title": "Train",
     "capacity": "Capacity",
     "load": "Passengers",
@@ -435,6 +445,8 @@
     "control": "Place a track control point"
   },
   "operations": {
+    "scheduled": "Service scheduled",
+    "closed": "Outside service hours",
     "title": "Operations management",
     "mode": "Fleet management",
     "auto": "Automatic",
@@ -901,6 +913,7 @@
     "childrenEstimate": "Children under 15 · estimated",
     "seniorsEstimate": "People aged 65+ · estimated",
     "plannedCoverage": "Station catchment",
+    "plannedJobCoverage": "Jobs within station catchments",
     "tripPurpose": "Trip purpose",
     "allPurposes": "All purposes",
     "odEstimate": "Trips per five minutes with competing travel costs",

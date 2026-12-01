@@ -17,12 +17,13 @@ import { LINE_COLORS, nextStop, stationCapacity, stationPreview, trainLoad } fro
 import { branchStart, waterTrackEnds } from '../engine/planning.ts'
 import type { LineQuote, quoteInsertion } from '../engine/planning.ts'
 import { railPathKey, railReuseOptions, railUsers } from '../engine/rails.ts'
-import { vehiclePrice } from '../engine/rollingStock.ts'
+import { stock, vehiclePrice } from '../engine/rollingStock.ts'
 import { clockwise, lineStationIds, routeFor } from '../engine/services.ts'
+import { movingService, runningBand } from '../engine/servicePlan.ts'
 import { stationOperatingState, stationPassengerCounts } from '../engine/stations.ts'
 import type { StationNetwork, StationNode } from '../engine/stations.ts'
 import { ENGINEERING, pointOnTrack, trackLength, unitsPerMinuteToKmh, unitsToMeters } from '../engine/track.ts'
-import { trainPosition } from '../engine/trains.ts'
+import { trainJourneyInfo, trainPosition } from '../engine/trains.ts'
 import { serviceOpen } from '../engine/works.ts'
 import type { GameState, Line, LineBranch, Point, Train } from '../engine/types.ts'
 import { LineBadge } from './Chrome.tsx'
@@ -93,7 +94,8 @@ export function NetworkOverview({ game, network, metrics, guidance, create, pick
       </div>
       {game.lines.length ? game.lines.map((line) => <button type="button" className="entity-row" key={line.id} onClick={() => pickLine(line.id)}>
         <LineBadge line={line}/><span><strong>{lineLabel(line, t, false, game)}</strong><small>
-          {t('panel.lineSummary', { stops: lineStationIds(line).length, trains: game.trains.filter((train) => train.active && !line.suspended && train.lineId === line.id).length })}
+          {t('panel.lineSummary', { stops: lineStationIds(line).length, trains: game.trains.filter((train) =>
+            train.lineId === line.id && movingService(line, train, game.minute)).length })}
         </small></span><ChevronRight size={15}/>
       </button>) : <p className="section-empty">{t('panel.noLines')}</p>}
     </section>
@@ -134,6 +136,10 @@ export function StationPanel({ game, node, network, reach, playing, back, act, p
   const lineById = new Map(game.lines.map((line) => [line.id, line]))
   const operating = stationOperatingState(node, lineById, reach.served.has(station.id))
   const activity = stationPassengerCounts(game, station.id)
+  const gateCounts: [ReactNode, ReactNode][] = game.hongKong ? [
+    [t('station.entered'), number(activity.entered, locale)], [t('station.exited'), number(activity.exited, locale)],
+    [t('station.boardingDenied'), number(activity.boardingDenied, locale)], [t('station.entryDenied'), number(activity.entryDenied, locale)],
+  ] : []
   const interchange = interchangePrice(game)
   return <div className="detail-panel" data-testid="station-detail" data-id={station.id}>
     <BackButton onClick={back}/>
@@ -167,6 +173,7 @@ export function StationPanel({ game, node, network, reach, playing, back, act, p
     ]} />
     <Rows entries={[[t('station.boarded'), number(activity.boarded, locale)],
       [t('station.alighted'), number(activity.alighted, locale)],
+      ...gateCounts,
       [t('hk.transfers'), number(activity.transferred, locale)]]}/>
     <section className="detail-section" data-testid="station-line-list">
       <div className="section-heading"><h3>{t(transfer ? 'hk.transferLines' : 'stationNode.serviceLines')}</h3></div>
@@ -218,6 +225,7 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
   const [assignment, setAssignment] = useState('')
   const stats = game.hongKong?.lineActivity[line.id]
   const construction = line.works && !serviceOpen(line, game.minute) ? line.works : undefined
+  const period = line.operations?.plan && runningBand(game, line.operations.plan)
   const service = line.stops.length >= 2
   const price = line.operations?.plan ? vehiclePrice(game, line.operations.plan) : trainPrice(game)
   const candidate = cut === 'head' || cut === 'tail' ? cut : cut ? Number(cut) : undefined
@@ -234,13 +242,14 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
   const selected = line.circular ? assignment === 'forward' ? { loopDirection: 1 as const } :
     assignment === 'reverse' ? { loopDirection: -1 as const } : {} :
     assignment === 'main' ? { main: true } : line.branches?.some((branch) => branch.id === assignment) ? { routeId: assignment } : {}
-  return <div className="detail-panel">
+  return <div className="detail-panel" data-testid="line-detail" data-active={active} data-fleet={trains.length} data-interval={interval}>
     <BackButton onClick={back}/>
     <div className="detail-heading"><LineBadge line={line}/><div>
       <p className="section-label">{t('line.title')}{line.circular ? ' · ' + t('line.loop') : ''}</p><h2>{lineLabel(line, t, !playing, game)}</h2>
     </div></div>
     <div className="status-label"><span className={active ? 'active-dot' : 'paused-dot'}/>{t(construction ? 'calendar.underConstruction' :
-      line.suspended ? 'hk.suspended' : active ? 'line.active' : 'line.planned')}</div>
+      line.suspended ? 'hk.suspended' : active ? 'line.active' : interval !== undefined ? 'operations.scheduled' :
+        line.operations?.plan?.fleet && !period ? 'operations.closed' : 'line.planned')}</div>
     {construction && <div className="construction-progress"><progress className="work-progress" value={Math.max(0, game.minute - construction.start)}
       max={construction.end - construction.start}/><small>{t('calendar.opensOn', { date: dateLabel({ ...game, minute: construction.end }, locale) })}</small></div>}
     {game.hongKong && !service && <div className="detail-actions">
@@ -296,7 +305,7 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
         <TrainFront size={17}/><span><strong>{trainCode(train)}</strong><small>
           {train.vehicle && <>{t('operations.cars', { count: train.vehicle.cars })} · </>}
           {train.retiring ? t('operations.retiring') : train.reserve ? t('operations.reserve') :
-            train.active ? trainLoad(train) + ' / ' + train.capacity : t('train.waiting')}
+            movingService(line, train, game.minute) ? trainLoad(train) + ' / ' + train.capacity : t('train.waiting')}
           {trainRoute(train) && ' · ' + trainRoute(train)}
         </small></span><ChevronRight size={15}/>
       </button>)}
@@ -606,23 +615,37 @@ export function TrainPanel({ game, train, playing, act, back, sell, pickLine }: 
   const index = train.phase === 'travel' ? nextStop(route, train.at, train.direction) : train.at
   const station = game.stations.find((entry) => entry.id === route.stops[index])!
   const position = stationLabel(game, station, t)
-  const speed = train.active ? trainPosition(train, line, new Map(game.stations.map((stop) => [stop.id, stop])))?.velocity ?? 0 : 0
-  return <div className="detail-panel">
+  const journey = trainJourneyInfo(game, train, line)
+  const running = journey?.running
+  const origin = game.stations.find((stop) => stop.id === route.stops[train.at])!
+  const speed = running ? trainPosition(train, line, new Map([[origin.id, origin]]))?.velocity ?? 0 : 0
+  const destination = journey?.next && game.stations.find((entry) => entry.id === journey.next)
+  const pattern = line.circular ? t(clockwise(line, journey?.direction ?? train.direction) ? 'topology.clockwise' : 'topology.counterclockwise') :
+    train.routeId ? t('topology.branchDestination', { station: stationLabel(game, game.stations.find((stop) => stop.id === route.stops.at(-1))!, t) }) :
+      t('topology.mainService')
+  return <div className="detail-panel" data-testid="train-detail">
     <BackButton onClick={back}/>
     <div className="detail-heading"><span className="detail-icon"><TrainFront size={22}/></span>
       <div><p className="section-label">{t('train.title')}</p><h2>{trainCode(train)}</h2></div>
     </div>
-    <div className="status-label"><span className={train.active ? 'active-dot' : 'paused-dot'}/>
-      {t(train.active ? train.phase === 'travel' ? 'train.heading' : 'train.dwell' : 'train.waiting', { station: position })}
+    <div className="status-label"><span className={running ? 'active-dot' : 'paused-dot'}/>
+      {t(train.retiring ? 'operations.retiring' : train.reserve ? 'operations.reserve' : running ?
+        train.phase === 'travel' ? 'train.heading' : train.remaining > 0 ? 'train.dwell' : 'train.held' : 'train.waiting', { station: position })}
     </div>
     <DataGrid values={[
       [t('train.load'), trainLoad(train) + ' / ' + train.capacity],
+      [t('train.loadFactor'), percent(trainLoad(train) / train.capacity, locale)],
       [t('train.speed'), t('train.kmh', { value: number(unitsPerMinuteToKmh(speed), locale) })],
       [t('engineering.vehicleSpeed'), t('train.kmh', { value: number(unitsPerMinuteToKmh(train.speed), locale) })],
-      [t('train.cost'), t('train.perMinute', { cost: gameMoney(game, train.active && !line.suspended ? train.operatingCost : 12, locale) })],
-      [t('train.dwellTime'), train.active && train.phase === 'dwell' ? t('common.minutes', { value: number(train.duration, locale) }) : '—'],
+      [t('train.cost'), t('train.perMinute', { cost: gameMoney(game, running ? train.operatingCost : 12, locale) })],
+      [t('train.dwellTime'), running && train.phase === 'dwell' ? t('common.minutes', { value: number(train.duration, locale) }) : '—'],
       [t('line.title'), <button type="button" className="chip-button" onClick={pickLine}><LineBadge line={line}/></button>],
     ]} />
+    {game.hongKong && <Rows entries={[[t('operations.model'), train.vehicle ? stock[train.vehicle.model].name : t('train.legacyModel')],
+      [t('topology.trainRoute'), pattern], [t('train.direction'), line.circular ? pattern :
+        stationLabel(game, game.stations.find((stop) => stop.id === (journey?.direction === -1 ? route.stops[0] : route.stops.at(-1)))!, t)],
+      [t('train.nextStation'), destination ? stationLabel(game, destination, t) : '—'],
+      [t('train.eta'), journey?.eta === undefined ? '—' : timeLabel(journey.eta)]]}/>}
     {playing && <div className="detail-actions">
       <ActionButton onClick={() => act({ type: 'setTrainActive', id: train.id, active: !train.active })}>
         <TrainFront size={16}/>{t(train.active ? 'train.hold' : 'train.dispatch')}
@@ -725,6 +748,7 @@ export function AnalyticsPanel({ game, metrics }: { game: GameState; metrics: Re
       [t('hk.operatingLines'), number(metrics.operatingLines, locale)],
       [t('panel.stations'), number(game.stations.length, locale)], [t('hk.transferStations'), number(metrics.transferStations, locale)],
       [t('metric.coverage'), percent(metrics.coverage, locale)], [t('hk.jobsCoverage'), percent(metrics.jobCoverage, locale)],
+      [t('hk.plannedCoverage'), percent(metrics.plannedCoverage, locale)], [t('hk.plannedJobCoverage'), percent(metrics.plannedJobCoverage, locale)],
     ]}/></div>}
     <section className="trend-panel">
       <div className="section-heading"><h3>{t('analysis.chart')}</h3></div>

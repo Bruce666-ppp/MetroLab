@@ -7,6 +7,7 @@ import type { DistrictAccess } from './network.ts'
 import { DEMAND_INTERVAL, generateDemand, processPassengers } from './passengers.ts'
 import { operateTrains } from './trains.ts'
 import { dayReport, emptyModes, rememberDay } from './reports.ts'
+import { servicePeriodKey } from './servicePlan.ts'
 import { workSignature } from './works.ts'
 import type { GameState, Mode } from './types.ts'
 
@@ -35,6 +36,7 @@ export function advanceGame(previous: GameState, minutes: number): GameState {
   const game: GameState = {
     ...previous, lines: previous.lines.map((line) => ({ ...line })),
     trains: structuredClone(previous.trains), queues: structuredClone(previous.queues),
+    ...(previous.blockReleases ? { blockReleases: { ...previous.blockReleases } } : {}),
     egress: previous.egress.slice(), carry: { ...previous.carry },
     stationActivity: structuredClone(previous.stationActivity),
     districtDemand: { ...previous.districtDemand }, today: { ...previous.today }, lifetime: { ...previous.lifetime },
@@ -45,6 +47,7 @@ export function advanceGame(previous: GameState, minutes: number): GameState {
   let trackLength: number | undefined
   let coverage: number | undefined
   let construction = workSignature(game)
+  let service = game.hongKong ? servicePeriodKey(game) : ''
   for (let i = 0; i < steps; i++) {
     if ((game.minute + TICK) % DAY === 0) rememberDay(game, dayReport(game, game.minute + TICK))
     game.minute += TICK
@@ -54,6 +57,9 @@ export function advanceGame(previous: GameState, minutes: number): GameState {
       game.today = blankTotals()
       game.stationActivity = {}
       game.districtDemand = {}
+      if (game.blockReleases) for (const [id, release] of Object.entries(game.blockReleases)) {
+        if (release <= game.minute) delete game.blockReleases[id]
+      }
       const pending = workSignature(game)
       if (pending !== construction) { access = undefined; construction = pending }
       for (const line of game.lines) if (reviewFleet(game, line, false, previousActivity[line.id])) access = undefined
@@ -62,6 +68,10 @@ export function advanceGame(previous: GameState, minutes: number): GameState {
     processPassengers(game)
     operateTrains(game, TICK)
     if (game.minute % 1 !== 0) continue
+    if (game.hongKong) {
+      const period = servicePeriodKey(game)
+      if (period !== service) { access = undefined; coverage = undefined; service = period }
+    }
     if (!access) {
       const served = servedStationIds(game)
       access = cachedAccess(city, game, served)

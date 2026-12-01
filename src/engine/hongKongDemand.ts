@@ -360,6 +360,22 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
     paths.set(key, path)
     return path
   }
+  if (network) for (const [station, queue] of Object.entries(game.queues)) {
+    for (const group of queue) {
+      if (!group.boardingDenied || group.readyAt > game.minute || (group.reconsiderAfter ?? Infinity) > game.minute) continue
+      group.reconsiderAfter = game.minute + 10
+      const target = group.legs.at(-1)?.alight
+      const journey = target && getPath(station, target)
+      if (!journey) continue
+      const prior = group.legs[0], replacement = journey.legs[0]
+      if (prior.lineId === replacement.lineId && prior.routeId === replacement.routeId && prior.direction === replacement.direction) continue
+      const tickets = new Map((group.tickets ?? []).filter((ticket) => group.riddenLines?.includes(ticket.lineId))
+        .map((ticket) => [ticket.lineId, ticket]))
+      for (const ticket of journey.tickets) if (!tickets.has(ticket.lineId)) tickets.set(ticket.lineId, ticket)
+      group.tickets = [...tickets.values()]
+      group.legs = journey.legs
+    }
+  }
   const newQueue = new Map<string, PassengerGroup>()
   const peak = isPeak(game)
   const alternatives = alternativesFor(profile, peak)

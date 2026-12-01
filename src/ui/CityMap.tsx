@@ -21,7 +21,7 @@ import { curveSpeedKmh, ENGINEERING, minimumRadius, nearestOnTrack, offsetTrackP
   trackCurves, trackLength, trackPath, unitsToMeters } from '../engine/track.ts'
 import { trainPosition } from '../engine/trains.ts'
 import type { GameState, Layer, Point, Speed, Station, TrackMethod, TrackSection } from '../engine/types.ts'
-import { serviceOpen } from '../engine/works.ts'
+import { movingService } from '../engine/servicePlan.ts'
 import type { networkReach } from '../engine/analytics.ts'
 import { AnimatedTrain } from './AnimatedTrain.tsx'
 import { BaseMap, layerColors } from './BaseMap.tsx'
@@ -299,10 +299,10 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   }), [sharedRails, scale])
   const trains = useMemo(() => game.trains.flatMap((train) => {
     const line = lineById.get(train.lineId)
-    const point = speed <= 4 && line && train.active && serviceOpen(line, game.minute, train.routeId) ? trainPosition(train, line, stations) : undefined
+    const point = line && movingService(line, train, game.minute) ? trainPosition(train, line, stations) : undefined
     const station = line && stations.get(routeFor(line, train.routeId)?.stops[train.at] ?? '')
     return line && point && station ? [{ train, line, point, station }] : []
-  }), [game.trains, lineById, stations, speed, game.minute])
+  }), [game.trains, lineById, stations, game.minute])
   const visibleTrains = useMemo(() => trains.filter(({ point }) => point.x >= viewBounds.left && point.x <= viewBounds.right &&
     point.y >= viewBounds.top && point.y <= viewBounds.bottom), [trains, viewBounds])
   const stationIndex = useMemo(() => stationPositionIndex(game.stations, draft?.stationMoves), [game.stations, draft?.stationMoves])
@@ -933,7 +933,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
           </g>
         }))}
         {visibleTrains.map(({ train, line, station }) =>
-          <AnimatedTrain key={train.id} train={train} line={line} station={station} scale={scale}/>)}
+          <AnimatedTrain key={train.id} train={train} line={line} station={station} scale={scale} interpolate={speed > 0 && speed <= 4}/>)}
       </g>
       {previewPoint && preview && <g pointerEvents="none" transform={'translate(' + previewPoint.x + ' ' + previewPoint.y + ')'}>
         {!hongKong && <circle r={preview.radius} className={'coverage-ring ' + (previewError ? 'invalid' : 'preview')} vectorEffect="non-scaling-stroke" />}

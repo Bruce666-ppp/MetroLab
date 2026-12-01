@@ -26,14 +26,14 @@ An item is complete after implementation and its stated validation. The working 
 - [x] Automatically offer or fund a viable opening fleet at eligible Hong Kong lines, with budget reporting and a safe legacy policy.
 - [x] Model historical rolling stock, formations, capacity, speed, acceleration, costs and infrastructure requirements with source notes.
 - [x] Size fleets from potential OD, directional journeys, full running cycles and shared track.
-- [ ] Schedule first and last trains and peak, off-peak and night operations. Reassess on material changes.
-- [ ] Validate saved manual controls and allow restoration or selective locking of automation.
+- [x] Schedule first and last trains and peak, off-peak and night operations. Reassess on material changes.
+- [x] Validate saved manual controls and allow restoration or selective locking of automation.
 
 ## 5. Moving trains and passenger outcomes (§19–23, §35)
 
-- [ ] Observe purchased trains moving and stopping on their actual lines. Check train details, terminal reversals, both loop directions, branch assignments and shared blocks.
-- [ ] Verify boarding, capacity, transfers, alighting, completed journeys, fare accounting and refused boardings.
-- [ ] Distinguish geometric catchment coverage from coverage by a running or scheduled service.
+- [ ] Observe purchased trains moving and stopping on their actual lines. Check train details, terminal reversals, both loop directions, branch assignments and shared blocks. Engine tested, browser confirmation pending.
+- [x] Verify boarding, capacity, transfers, alighting, completed journeys, fare accounting and refused boardings.
+- [x] Distinguish geometric catchment coverage from coverage by a running or scheduled service.
 
 ## 6. Finance and reporting (§24–25, §29)
 

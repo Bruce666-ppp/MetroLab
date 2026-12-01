@@ -49,7 +49,12 @@ function routeDuties(game: GameState, line: Line, settings: OperatingSettings) {
     const key = dutyKey(route.id, direction < 0)
     const weight = settings.routeWeights?.[key]
     if (weight === 0) return []
-    const signal = Math.max(1, ...[...railKeys(route, direction)].map((rail) => railUsage.get(rail) ?? 0)) * minGap
+    const keys = [...railKeys(route, direction)]
+    const signal = Math.max(minGap, ...keys.map((key) => {
+      const ref = game.infrastructure?.[key.split(':')[0]]
+      const blockTime = ref ? trackProfile(ref, TRAIN_SPEED, 1).duration + TICK : minGap
+      return Math.max(blockTime, minGap) * (railUsage.get(key) ?? 1)
+    }))
     return [{ key, route, direction, signal, weight }]
   }))
 }
@@ -174,7 +179,7 @@ export function newFleetTrain(game: GameState, line: Line, order: StockOrder, du
   const direction = line.circular ? duty?.direction ?? 1 : 1
   return { id: 'train-' + number, number, lineId: line.id, vehicle, capacity: vehicleCapacity(order), speed: vehicleSpeed(order),
     operatingCost: HKD.crewMinute + stock[order.model].maintenancePerCarMinute * order.cars,
-    active: !reserve, reserve, at: 0, direction, ...(duty?.routeId ? { routeId: duty.routeId } : {}),
+    active: !reserve, reserve, parked: true, at: 0, direction, ...(duty?.routeId ? { routeId: duty.routeId } : {}),
     ...(line.circular ? { loopDirection: direction } : {}), phase: 'dwell', remaining: DWELL, duration: DWELL, loads: [] }
 }
 

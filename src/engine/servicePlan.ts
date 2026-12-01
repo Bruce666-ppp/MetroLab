@@ -1,8 +1,10 @@
 import { calendarDayType, DAY } from './calendar.ts'
+import type { DayType } from './calendar.ts'
 import type { DemandWindow } from './hongKongDemand.ts'
 import { stock } from './rollingStock.ts'
 import type { Formation, ModelId, StockOrder } from './rollingStock.ts'
 import type { Direction, GameState, Line, Train } from './types.ts'
+import { serviceOpen } from './works.ts'
 
 export interface OperatingSettings {
   model?: ModelId
@@ -62,6 +64,9 @@ export const headwayLimits = { min: 1.5, max: 30 }
 export const reviewDays = 28
 export const dutyKey = (routeId?: string, reverse = false) => routeId ?? (reverse ? 'reverse' : 'main')
 export const trainDutyKey = (line: Line, train: Train) => dutyKey(train.routeId, line.circular && (train.loopDirection ?? train.direction) === -1)
+export const movingService = (line: Line, train: Train, minute: number) =>
+  train.active && !train.parked && !train.reserve && serviceOpen(line, minute, train.routeId)
+export const passengerFleet = (train: Train) => train.active && !train.reserve && !train.retiring && !train.reassign
 
 const validNumber = (value: number | undefined, min: number, max: number, integer = true) =>
   value === undefined || Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value))
@@ -77,12 +82,22 @@ export function validOperatingSettings(settings: OperatingSettings) {
 }
 
 type Clock = Pick<GameState, 'minute' | 'calendarStart'>
+const serviceDays = new Map<string, DayType>()
+function operatingDay(clock: Clock, prior: boolean) {
+  const minute = prior ? clock.minute - DAY : clock.minute
+  const key = (clock.calendarStart ?? '') + ':' + Math.floor(minute / DAY)
+  const existing = serviceDays.get(key)
+  if (existing) return existing
+  const value = calendarDayType({ calendarStart: clock.calendarStart, minute }, true)
+  if (serviceDays.size >= 64) serviceDays.delete(serviceDays.keys().next().value!)
+  serviceDays.set(key, value)
+  return value
+}
 export function runningBand(clock: Clock, plan: Pick<OperatingPlan, 'first' | 'last'>): DemandWindow | undefined {
   const minute = clock.minute % DAY
   if (plan.first < plan.last ? minute < plan.first || minute > plan.last : minute < plan.first && minute > plan.last) return
   if (minute < 360 || minute >= 1260) return 'night'
-  const serviceDate = minute < plan.first && plan.last < plan.first ? { ...clock, minute: clock.minute - DAY } : clock
-  if (calendarDayType(serviceDate, true) !== 'weekday') return 'weekend'
+  if (operatingDay(clock, minute < plan.first && plan.last < plan.first) !== 'weekday') return 'weekend'
   if (minute >= 420 && minute < 600) return 'morning'
   if (minute >= 1020 && minute < 1200) return 'evening'
   return 'midday'
@@ -93,4 +108,8 @@ export function plannedBand(clock: Clock, line: Line, routeId?: string, directio
   if (!plan) return
   const period = runningBand(clock, plan)
   return period ? plan.duties.find((duty) => duty.key === dutyKey(routeId, line.circular && direction < 0))?.bands[period] : undefined
+}
+
+export function servicePeriodKey(game: Clock & Pick<GameState, 'lines'>) {
+  return game.lines.map(({ operations }) => operations?.plan ? runningBand(game, operations.plan) ?? 'closed' : '-').join('|')
 }

@@ -70,6 +70,7 @@ export function admitGroup(game: GameState, stationId: string, group: PassengerG
   const reserved = queue.reduce((sum, entry) => sum + entry.count, 0)
   const accepted = station ? clamp(group.count, 0, Math.max(0, stationCapacity(station) - reserved)) : 0
   if (accepted) queue.push({ ...group, count: accepted })
+  if (station && game.hongKong && !group.entered) trackStationActivity(game, stationId, 'entryDenied', group.count - accepted)
   abandonTrip(game, group, group.count - accepted)
   return accepted
 }
@@ -119,7 +120,13 @@ export function generateDemand(city: City, game: GameState, access: Record<strin
 export function processPassengers(game: GameState) {
   for (const [stationId, queue] of Object.entries(game.queues)) {
     game.queues[stationId] = queue.filter((group) => {
-      if (game.minute - group.readyAt <= MAX_WAIT && game.minute - group.started <= MAX_JOURNEY) return true
+      if (game.minute - group.readyAt <= MAX_WAIT && game.minute - group.started <= MAX_JOURNEY) {
+        if (game.hongKong && !group.entered && group.readyAt <= game.minute) {
+          trackStationActivity(game, stationId, 'entered', group.count)
+          group.entered = true
+        }
+        return true
+      }
       abandonTrip(game, group)
       return false
     })
