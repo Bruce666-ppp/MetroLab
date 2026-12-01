@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { Activity, Banknote, Building2, ChevronRight, CircleHelp, Clock3, Compass, Flag, Globe2,
   Heart, Link2, MapPin, MapPinPlus, Moon, MousePointer2, Pause, Pencil, Play, Redo2, Route, Settings2, Sun, TrainFront, Trash2, Undo2, Users } from 'lucide-react'
 import { minuteOfDay } from '../engine/city.ts'
-import { calendarDate, calendarDayType, clockSpeeds } from '../engine/calendar.ts'
+import { calendarDayType, civilDateTime, clockSpeeds } from '../engine/calendar.ts'
 import type { AdvanceMonths } from '../engine/calendarAdvance.ts'
 import { historicalProfile } from '../engine/hkHistory.ts'
 import { demandPeriod } from '../engine/hongKongDemand.ts'
@@ -47,7 +47,7 @@ export function Header({ game, playing, language, change, menu, settings, help, 
       <div className="header-time" title={t('map.' + (daylight ? 'daylight' : 'night'))}>
         {daylight ? <Sun size={17} /> : <Moon size={17} />}
         <span data-testid="game-date">{dateLabel(game, language)}<i /><b className="header-day-type">{t('calendar.' + dayType)}</b></span>
-        <time data-testid="game-clock" dateTime={calendarDate(game).toISOString()}>{timeLabel(game.minute)}</time>
+        <time data-testid="game-clock" dateTime={civilDateTime(game)} title={game.hongKong ? t('calendar.localTime') : undefined}>{timeLabel(game.minute)}</time>
       </div>
       {playing && game.hongKong && <select className="header-jump" data-testid="calendar-advance" aria-label={t('calendar.quickAdvance')} value=""
         disabled={!canAdvance} onChange={(event) => advance(Number(event.target.value) as AdvanceMonths)}>

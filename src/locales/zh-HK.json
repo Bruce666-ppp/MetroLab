@@ -435,6 +435,7 @@
     "control": "放置軌道控制點"
   },
   "calendar": {
+    "localTime": "香港本地時間",
     "weekday": "平日",
     "weekend": "週末",
     "holiday": "公眾假期",

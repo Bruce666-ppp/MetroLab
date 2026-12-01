@@ -435,6 +435,7 @@
     "control": "Place a track control point"
   },
   "calendar": {
+    "localTime": "Hong Kong local time",
     "weekday": "Weekday",
     "weekend": "Weekend",
     "holiday": "Public holiday",

@@ -6,8 +6,10 @@ export const LEGACY_EPOCH = '2021-01-04'
 export const CLOCK_INTERVAL_MS = 125
 export const TICK = .25
 export const clockSpeeds = [1, 2, 4, 8, 12, 24] as const
+// Before the display change, 4× advanced four quarter-minute ticks per 125 ms.
+const legacySpeedPerDisplayedRate = 4
 export const gameMinutesForElapsed = (milliseconds: number, speed: Speed) =>
-  Math.floor(milliseconds * 4 * speed / CLOCK_INTERVAL_MS) * TICK
+  Math.floor(milliseconds * legacySpeedPerDisplayedRate * speed / CLOCK_INTERVAL_MS) * TICK
 
 const dayMs = 86_400_000
 type Clock = Pick<GameState, 'minute' | 'calendarStart'>
@@ -16,6 +18,9 @@ export type DayType = 'weekday' | 'weekend' | 'holiday'
 export function calendarDate(clock: Clock) {
   return new Date(Date.parse(clock.calendarStart ?? LEGACY_EPOCH) + clock.minute * 60_000)
 }
+
+// UTC arithmetic preserves the calendar's civil fields across the host's time zone.
+export const civilDateTime = (clock: Clock) => calendarDate(clock).toISOString().slice(0, 16)
 
 export const dateKey = (date: Date) => date.toISOString().slice(0, 10)
 export const calendarYear = (clock: Clock) => calendarDate(clock).getUTCFullYear()
@@ -34,6 +39,9 @@ const chineseCalendar = new Intl.DateTimeFormat('en-u-ca-chinese', { timeZone: '
 const holidays = new Map<number, Set<string>>()
 const utc = (year: number, month: number, day: number) => new Date(Date.UTC(year, month - 1, day))
 const shiftDays = (date: Date, days: number) => new Date(date.getTime() + days * dayMs)
+// Government Information Services bulletin of 16 December 1977, gazetted dates.
+const openingYearHolidays = ['01-01', '01-29', '01-30', '01-31', '04-05', '04-13', '04-14', '04-16',
+  '04-21', '05-30', '07-02', '08-06', '08-27', '10-06', '10-29', '12-25', '12-26']
 
 function easter(year: number) {
   const a = year % 19, b = Math.floor(year / 100), c = year % 100
@@ -47,11 +55,19 @@ function holidaysOf(year: number) {
   const existing = holidays.get(year)
   if (existing) return existing
   const set = new Set<string>()
+  if (year === 1979) {
+    for (const day of openingYearHolidays) set.add('1979-' + day)
+    holidays.set(year, set)
+    return set
+  }
   const dates = [utc(year, 1, 1), utc(year, 12, 25), utc(year, 12, 26)]
   const paschal = easter(year)
   dates.push(...[-2, -1, 1].map((offset) => shiftDays(paschal, offset)))
   if (year >= 1997) dates.push(utc(year, 7, 1), utc(year, 10, 1))
-  if (year === 1997 || year === 1998) dates.push(utc(year, 10, 2))
+  if (year === 1997 || year === 1998) {
+    const august = utc(year, 8, 1)
+    dates.push(shiftDays(august, (8 - august.getUTCDay()) % 7 + 14), utc(year, 10, 2))
+  }
   if (year >= 1999) dates.push(utc(year, 5, 1))
   // Recurring holiday model for demand. Special gazetted and alternate holidays vary by year.
   for (let date = utc(year, 1, 1); date.getUTCFullYear() === year; date = shiftDays(date, 1)) {
