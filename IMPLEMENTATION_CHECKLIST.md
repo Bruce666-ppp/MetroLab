@@ -37,8 +37,8 @@ An item is complete after implementation and its stated validation. The working 
 
 ## 6. Finance and reporting (§24–25, §29)
 
-- [ ] Verify marine engineering and priced construction, purchases, upkeep, energy and station costs.
-- [ ] Show the financial and service effects in daily, monthly, quarterly and yearly reports.
+- [x] Verify marine engineering and priced construction, purchases, upkeep, energy and station costs.
+- [x] Show the financial and service effects in daily, monthly, quarterly and yearly reports.
 
 ## 7. Map and interaction (§26–28)
 

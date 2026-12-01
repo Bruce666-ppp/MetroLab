@@ -212,12 +212,13 @@ export function loadGame(storage: StorageIO): SaveSlot | undefined {
     if (slot.game.calendarStart !== undefined && (typeof slot.game.calendarStart !== 'string' ||
       !/^\d{4}-\d\d-\d\d$/.test(slot.game.calendarStart) || !Number.isFinite(Date.parse(slot.game.calendarStart)))) return undefined
     slot.game.stationActivity ??= {}
-    if (slot.game.version < 8) {
+    {
       const game = slot.game as GameState
       game.today = { ...blankTotals(), ...game.today }
       game.lifetime = { ...blankTotals(), ...game.lifetime }
       if (game.operatingBook) {
-        for (const report of [...Object.values(game.operatingBook.periods), game.operatingBook.lastAdvance]) {
+        for (const report of [...Object.values(game.operatingBook.periods), ...Object.values(game.operatingBook.previous ?? {}),
+          game.operatingBook.lastAdvance]) {
           if (report) report.totals = { ...blankTotals(), ...report.totals }
         }
       }

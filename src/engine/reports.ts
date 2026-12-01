@@ -7,7 +7,8 @@ export const reportPeriods = ['day', 'month', 'quarter', 'year'] as const
 export const emptyModes = () => Object.fromEntries(alternateModes.map((mode) => [mode, 0])) as Record<AlternativeMode, number>
 
 export function totalsBetween(before: Totals, after: Totals) {
-  return Object.fromEntries((Object.keys(after) as (keyof Totals)[]).map((key) => [key, after[key] - before[key]])) as unknown as Totals
+  return Object.fromEntries((Object.keys(blankTotals()) as (keyof Totals)[]).map((key) =>
+    [key, (after[key] ?? 0) - (before[key] ?? 0)])) as unknown as Totals
 }
 
 export function emptyReport(from: number, to = from): OperatingReport {
@@ -32,8 +33,31 @@ function segments(before: Record<string, SegmentActivity>, after: Record<string,
   return values
 }
 
+type LineReport = NonNullable<OperatingReport['lines']>[string]
+function lineAccounts(first: OperatingReport['lines'], second: OperatingReport['lines'], sign: 1 | -1) {
+  const result = { ...first }
+  for (const [id, row] of Object.entries(second ?? {})) {
+    const prior = result[id]
+    result[id] = { boarded: (prior?.boarded ?? 0) + sign * row.boarded, fares: (prior?.fares ?? 0) + sign * row.fares,
+      expenses: (prior?.expenses ?? 0) + sign * row.expenses, departures: (prior?.departures ?? 0) + sign * row.departures,
+      arrivals: (prior?.arrivals ?? 0) + sign * (row.arrivals ?? 0) }
+  }
+  return result
+}
+
+function stationAccounts(first: OperatingReport['stationTotals'], second: OperatingReport['stationTotals'], sign: 1 | -1) {
+  return { entries: (first?.entries ?? 0) + sign * (second?.entries ?? 0), exits: (first?.exits ?? 0) + sign * (second?.exits ?? 0),
+    denials: (first?.denials ?? 0) + sign * (second?.denials ?? 0) }
+}
+
 export function dayReport(game: GameState, end = game.minute): OperatingReport {
   const operations = game.hongKong
+  const lineRows: [string, LineReport][] = Object.entries(operations?.lineActivity ?? {}).map(([id, row]) =>
+    [id, { boarded: row.boarded, fares: row.fares, expenses: row.expenses, departures: row.departures, arrivals: row.arrivals ?? 0 }])
+  const stationTotals = Object.values(game.stationActivity).reduce((total, station) => ({
+    entries: total.entries + (station.entered ?? 0), exits: total.exits + (station.exited ?? 0),
+    denials: total.denials + (station.boardingDenied ?? 0),
+  }), { entries: 0, exits: 0, denials: 0 })
   return { ...emptyReport(Math.floor(game.minute / DAY) * DAY, end), totals: { ...game.today },
     lineBoardings: Object.fromEntries(Object.entries(operations?.lineActivity ?? {}).filter(([, activity]) => activity.boarded > 0)
       .map(([id, activity]) => [id, activity.boarded])),
@@ -42,17 +66,26 @@ export function dayReport(game: GameState, end = game.minute): OperatingReport {
     segments: Object.fromEntries(Object.entries(operations?.segments ?? {}).map(([id, activity]) => [id, { ...activity }])),
     alternatives: { ...emptyModes(), ...operations?.alternatives }, waitMinutes: operations?.waitMinutes ?? 0,
     boardings: operations?.boardings ?? 0,
+    lines: Object.fromEntries(lineRows), stationTotals,
+    ...(operations?.extent ? { extent: { ...operations.extent } } : {}),
     poorlyServed: Object.values(operations?.poorlyServed ?? {}).reduce((sum, value) => sum + value, 0) }
 }
 
 export function combineReports(first: OperatingReport, second: OperatingReport): OperatingReport {
   return { from: first.from, to: second.to,
-    totals: Object.fromEntries((Object.keys(first.totals) as (keyof Totals)[])
-      .map((key) => [key, first.totals[key] + second.totals[key]])) as unknown as Totals,
+    totals: Object.fromEntries((Object.keys(blankTotals()) as (keyof Totals)[])
+      .map((key) => [key, (first.totals[key] ?? 0) + (second.totals[key] ?? 0)])) as unknown as Totals,
     lineBoardings: counts(first.lineBoardings, second.lineBoardings, 1),
     stationBoardings: counts(first.stationBoardings, second.stationBoardings, 1),
     segments: segments(first.segments, second.segments, 1),
     alternatives: { ...emptyModes(), ...counts(first.alternatives, second.alternatives, 1) },
+    lines: lineAccounts(first.lines, second.lines, 1), stationTotals: stationAccounts(first.stationTotals, second.stationTotals, 1),
+    ...(first.extent || second.extent ? { extent: {
+      population: second.extent?.population ?? first.extent!.population,
+      coveredPopulation: Math.max(first.extent?.coveredPopulation ?? 0, second.extent?.coveredPopulation ?? 0),
+      coveredJobs: Math.max(first.extent?.coveredJobs ?? 0, second.extent?.coveredJobs ?? 0),
+      fleet: Math.max(first.extent?.fleet ?? 0, second.extent?.fleet ?? 0),
+    } } : {}),
     waitMinutes: first.waitMinutes + second.waitMinutes, boardings: first.boardings + second.boardings,
     poorlyServed: first.poorlyServed + second.poorlyServed, estimatedDays: first.estimatedDays + second.estimatedDays }
 }
@@ -63,6 +96,8 @@ export function reportDifference(before: OperatingReport, after: OperatingReport
     stationBoardings: counts(after.stationBoardings, before.stationBoardings, -1),
     segments: segments(after.segments, before.segments, -1),
     alternatives: { ...emptyModes(), ...counts(after.alternatives, before.alternatives, -1) },
+    lines: lineAccounts(after.lines, before.lines, -1), stationTotals: stationAccounts(after.stationTotals, before.stationTotals, -1),
+    ...(after.extent ? { extent: after.extent } : {}),
     waitMinutes: after.waitMinutes - before.waitMinutes, boardings: after.boardings - before.boardings,
     poorlyServed: after.poorlyServed - before.poorlyServed, estimatedDays: after.estimatedDays - before.estimatedDays }
 }
@@ -77,12 +112,17 @@ function periodKey(game: GameState, minute: number, period: ReportPeriod) {
 
 export function rememberDay(game: GameState, record: OperatingReport) {
   const periods = { ...game.operatingBook?.periods }
+  const previous = { ...game.operatingBook?.previous }
   for (const period of reportPeriods) {
     const earlier = periods[period]
-    periods[period] = earlier && periodKey(game, earlier.from, period) === periodKey(game, record.from, period) ?
-      combineReports(earlier, record) : record
+    if (earlier && periodKey(game, earlier.from, period) === periodKey(game, record.from, period)) {
+      periods[period] = combineReports(earlier, record)
+    } else {
+      if (earlier) previous[period] = earlier
+      periods[period] = record
+    }
   }
-  game.operatingBook = { ...game.operatingBook, periods }
+  game.operatingBook = { ...game.operatingBook, periods, previous }
 }
 
 export function operatingReport(game: GameState, period: ReportPeriod) {
@@ -90,4 +130,9 @@ export function operatingReport(game: GameState, period: ReportPeriod) {
   const known = game.operatingBook?.periods[period]
   return known && periodKey(game, known.from, period) === periodKey(game, game.minute, period) ?
     combineReports(known, today) : today
+}
+
+export function previousOperatingReport(game: GameState, period: ReportPeriod) {
+  const latest = game.operatingBook?.periods[period]
+  return latest && periodKey(game, latest.from, period) !== periodKey(game, game.minute, period) ? latest : game.operatingBook?.previous?.[period]
 }

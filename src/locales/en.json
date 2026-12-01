@@ -445,6 +445,7 @@
     "control": "Place a track control point"
   },
   "operations": {
+    "observedInterval": "Observed terminal headway",
     "scheduled": "Service scheduled",
     "closed": "Outside service hours",
     "title": "Operations management",
@@ -491,6 +492,24 @@
     }
   },
   "calendar": {
+    "accounts": "Capital and operating accounts",
+    "trackCapital": "Rail works and connections",
+    "stationCapital": "Stations and interchanges",
+    "demolitionCapital": "Demolition works",
+    "energy": "Traction electricity",
+    "crew": "Train crew",
+    "vehicleMaintenance": "Vehicle maintenance and stabling",
+    "trackMaintenance": "Infrastructure maintenance",
+    "stationCosts": "Station operations",
+    "legacyCapital": "Earlier unitemised capital",
+    "legacyExpenses": "Earlier unitemised expenses",
+    "peakPopulation": "Population with service at peak coverage",
+    "peakJobs": "Jobs served at peak coverage",
+    "peakFleet": "Peak trains in service",
+    "previous": "Compare with previous period",
+    "compareLines": "Compare operating lines",
+    "allLines": "All lines",
+    "previousBoardings": "Previous period boardings",
     "localTime": "Hong Kong local time",
     "weekday": "Weekday",
     "weekend": "Weekend",

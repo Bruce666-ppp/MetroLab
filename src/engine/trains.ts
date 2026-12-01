@@ -75,7 +75,12 @@ function board(game: GameState, train: Train, stationId: string) {
     const boarded = Math.min(seats, group.count)
     if (boarded < group.count) {
       const denial = game.hongKong ? { boardingDenied: true, reconsiderAfter: group.reconsiderAfter ?? game.minute + 8 } : {}
-      if (game.hongKong && !group.boardingDenied) trackStationActivity(game, stationId, 'boardingDenied', group.count - boarded)
+      if (game.hongKong && !group.boardingDenied) {
+        const denied = group.count - boarded
+        trackStationActivity(game, stationId, 'boardingDenied', denied)
+        const stats = lineActivity(game, train.lineId)!
+        stats.boardDenied = (stats.boardDenied ?? 0) + denied
+      }
       remaining.push({ ...group, count: group.count - boarded, ...denial })
     }
     if (!boarded) continue
@@ -177,7 +182,7 @@ export function operateTrains(game: GameState, elapsed: number) {
       const before = motionAt(profile, profile.duration * (1 - timeBefore / train.duration)).offset
       const after = motionAt(profile, profile.duration * (1 - train.remaining / train.duration)).offset
       const energy = train.vehicle ? stock[train.vehicle.model].kWhPerCarKm * train.vehicle.cars * 2.2 : HKD.travelCostKm
-      postExpense(game, Math.max(0, Math.round((after - before) / 100 * energy * priceScale(game))), line.id)
+      postExpense(game, Math.max(0, Math.round((after - before) / 100 * energy * priceScale(game))), line.id, 'energy')
     }
     if (train.remaining > 0) continue
     if (train.phase === 'travel') {
@@ -205,6 +210,16 @@ export function operateTrains(game: GameState, elapsed: number) {
     const stats = lineActivity(game, line.id)
     if (stats) {
       stats.departures++
+      if (holdsForDispatch && scheduled) {
+        const key = releaseKey ?? 'main'
+        const times = stats.terminalTimes ??= {}
+        const previous = times[key]
+        if (previous !== undefined && game.minute - previous <= 60) {
+          stats.intervalMinutes = (stats.intervalMinutes ?? 0) + game.minute - previous
+          stats.countedIntervals = (stats.countedIntervals ?? 0) + 1
+        }
+        times[key] = game.minute
+      }
       const passengers = trainLoad(train)
       if (isPeak(game)) stats.load = Math.max(stats.load, passengers / train.capacity)
       const segments = game.hongKong!.segments ??= {}

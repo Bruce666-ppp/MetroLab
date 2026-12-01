@@ -4,7 +4,7 @@
 
 - Development branch: `codex/hong-kong-core-simulation`.
 - Starting commit: `12e6073cf19cba6eb138f8ec07acb6318d1b00f7`, the verified GitHub Pages release.
-- Current phase: finance breakdown and operating reports, following the dispatch checkpoint.
+- Current phase: map layers, interaction and Chromium verification, following the finance checkpoint.
 - The release already includes Gregorian dates, a wall-clock scheduler, measured old and new speeds, cancellable calendar advances, geographic catchments, historical population anchors, aggregated OD demand, a routing and passenger engine, and the drafting and track editing workflows. The preceding release passed 60 engine tests and two Chromium suites.
 - The primary open issue is the inaugural fleet. A completed line has no automatic vehicle procurement or service plan, so it can accrue upkeep with an empty fleet and attract no rail trips.
 - Data provenance for the baseline is in [Hong Kong historical data](docs/HONG-KONG-HISTORY.md) and [geographic data](docs/HONG-KONG-DATA.md). Published inputs, derived estimates and gameplay assumptions will remain identified.
@@ -20,6 +20,8 @@
 - Fleet verification: the six new operations tests and four topology tests passed. TypeScript passed. Tests cover inaugural funding, a one-train budget, a zero-train budget, model availability, platform compatibility, manual settings, legacy round trips and purchasing after scheduled works.
 - Dispatch checkpoint: trains leave terminals by timetable and duty, follow their model's speed profile on the actual track, obey directional shared blocks, reverse at termini and stable outside their assignment. Player and Worker snapshots retain block releases. The map and train inspector read the same position and operation state.
 - Dispatch verification: 13 operations and topology tests passed. They cover scheduled starts and stabling, planned versus operating coverage, actual motion and reversal, fares, shared-block separation, capacity denial, gate counts, actual transfers and passenger conservation. TypeScript passed.
-- Next work: itemise operation and construction accounts, add period comparison and line/station filters, then verify the in-game workflows and performance.
+- Finance checkpoint: actual capital and running ledgers itemise vehicles, tracks, stations, demolition, power, crew and upkeep. Period reports include peak service coverage and fleet, by-line performance, gate counts and one previous comparable period. Track maintenance allocations are reused while the physical network is stable.
+- Finance verification: 33 targeted operations and Hong Kong tests and TypeScript passed. Tests reconcile the categories with cash and verify daily, monthly, quarterly and annual period transitions and saved comparisons.
+- Next work: connect activity, OD and train overlays. Verify construction, dispatch, actual passenger transfers, time advancement, save restoration and map performance in Chromium.
 
 Use [the implementation checklist](IMPLEMENTATION_CHECKLIST.md) to resume from the first unchecked requirement. This log distinguishes prior release results from tests run on this branch.

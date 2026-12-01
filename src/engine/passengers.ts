@@ -142,6 +142,11 @@ export function processPassengers(game: GameState) {
     game.funds += fare
     post(game, 'fares', fare)
     post(game, 'arrived', group.count)
+    const destinationLine = group.riddenLines?.at(-1) ?? group.tickets?.at(-1)?.lineId
+    if (destinationLine) {
+      const stats = lineActivity(game, destinationLine)
+      if (stats) stats.arrivals = (stats.arrivals ?? 0) + group.count
+    }
     post(game, 'travelMinutes', travelTime * group.count)
     post(game, 'satisfactionPoints', clamp((85 - travelTime) / 60, 0.2, 1) * group.count)
     return false

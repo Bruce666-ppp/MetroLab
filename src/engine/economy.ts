@@ -26,7 +26,8 @@ export const initialFare = (game: GameState) => Math.max(1, nominal(HKD.fare, ga
 
 export const blankTotals = (): Totals => ({
   demand: 0, unmet: 0, arrived: 0, transfers: 0, travelMinutes: 0, satisfactionPoints: 0,
-  fares: 0, subsidy: 0, rewards: 0, expenses: 0, construction: 0, fleetCapital: 0, salvage: 0,
+  fares: 0, subsidy: 0, rewards: 0, expenses: 0, energy: 0, crew: 0, vehicleMaintenance: 0, railMaintenance: 0, stationCosts: 0,
+  construction: 0, fleetCapital: 0, stationCapital: 0, trackCapital: 0, demolitionCapital: 0, salvage: 0,
 })
 
 export function post(game: GameState, category: keyof Totals, amount: number) {
@@ -36,13 +37,19 @@ export function post(game: GameState, category: keyof Totals, amount: number) {
 
 export const canAfford = (game: GameState, amount: number) => amount <= 0 || game.mode === 'sandbox' || game.funds >= amount
 
-export function spendCapital(game: GameState, amount: number) {
+export function spendCapital(game: GameState, amount: number, station = 0, demolition = 0) {
   game.funds -= amount
   post(game, 'construction', amount)
+  if (game.hongKong) {
+    post(game, 'stationCapital', station)
+    post(game, 'demolitionCapital', demolition)
+    post(game, 'trackCapital', amount - station - demolition)
+  }
 }
 
 export function buyRollingStock(game: GameState, amount: number) {
-  spendCapital(game, amount)
+  game.funds -= amount
+  post(game, 'construction', amount)
   post(game, 'fleetCapital', amount)
 }
 
@@ -160,60 +167,86 @@ export function lineActivity(game: GameState, id: string) {
   return game.hongKong.lineActivity[id] ??= { boarded: 0, peak: 0, load: 0, departures: 0, fares: 0, expenses: 0 }
 }
 
-export function postExpense(game: GameState, amount: number, id?: string) {
+type ExpenseCategory = 'energy' | 'crew' | 'vehicleMaintenance' | 'railMaintenance' | 'stationCosts'
+export function postExpense(game: GameState, amount: number, id?: string, category?: ExpenseCategory) {
   if (id) {
     const stats = lineActivity(game, id)
     if (stats) stats.expenses += amount
   }
   game.funds -= amount
   post(game, 'expenses', amount)
+  if (category) post(game, category, amount)
+}
+
+const fixedAccounts = new WeakMap<NonNullable<GameState['infrastructure']>, {
+  revision: number; rails: Map<string, number>; stations: Map<string, string[]>; standalone: number
+}>()
+function infrastructureCosts(game: GameState) {
+  const infrastructure = game.infrastructure
+  const known = infrastructure && fixedAccounts.get(infrastructure)
+  if (known?.revision === game.revision) return known
+  const rails = new Map<string, number>(), stations = new Map<string, string[]>()
+  const users = railUsers(game.lines)
+  for (const [id, entries] of users) {
+    const section = infrastructure?.[id]
+    if (!section) continue
+    const share = trackUpkeepMinute(section) / entries.length
+    for (const line of entries) rails.set(line.id, (rails.get(line.id) ?? 0) + share)
+  }
+  const standalone = Object.entries(game.connections ?? {}).reduce((sum, [id, section]) =>
+    sum + (users.has(id) ? 0 : trackUpkeepMinute(section)), 0)
+  for (const line of game.lines) {
+    const unlinked = allTrack(line).filter((section) => !section.rails).reduce((sum, section) => sum + trackUpkeepMinute(section), 0)
+    rails.set(line.id, (rails.get(line.id) ?? 0) + unlinked)
+    for (const id of new Set(lineStationIds(line))) {
+      const entries = stations.get(id) ?? []
+      entries.push(line.id)
+      stations.set(id, entries)
+    }
+  }
+  const result = { revision: game.revision, rails, stations, standalone }
+  if (infrastructure) fixedAccounts.set(infrastructure, result)
+  return result
 }
 
 function operateHongKong(game: GameState) {
   const active = new Map<string, Set<string>>()
   const lines = new Map(game.lines.map((line) => [line.id, line]))
   const prices = priceScale(game)
+  let runningFleet = 0
   for (const train of game.trains) {
     const line = lines.get(train.lineId)
     const running = line && movingService(line, train, game.minute)
     if (running) {
+      runningFleet++
       const stops = active.get(line.id) ?? new Set<string>()
       routeFor(line, train.routeId)?.stops.forEach((id) => stops.add(id))
       active.set(line.id, stops)
     }
-    postExpense(game, Math.round(prices * (running ? train.operatingCost : HKD.idleTrainMinute)), train.lineId)
+    if (running) {
+      const crew = Math.round(prices * HKD.crewMinute)
+      postExpense(game, crew, train.lineId, 'crew')
+      const maintenance = Math.max(0, Math.round(prices * train.operatingCost) - crew)
+      if (maintenance) postExpense(game, maintenance, train.lineId, 'vehicleMaintenance')
+    } else postExpense(game, Math.round(prices * HKD.idleTrainMinute), train.lineId, 'vehicleMaintenance')
   }
-  const byStation = new Map<string, string[]>()
-  const maintenance = new Map<string, number>()
-  const usersByRail = railUsers(game.lines)
-  for (const [id, users] of usersByRail) {
-    const section = game.infrastructure?.[id]
-    if (!section) continue
-    const share = trackUpkeepMinute(section) * prices / users.length
-    for (const line of users) maintenance.set(line.id, (maintenance.get(line.id) ?? 0) + share)
-  }
-  const standalone = Object.entries(game.connections ?? {}).reduce((sum, [id, section]) =>
-    sum + (usersByRail.has(id) ? 0 : trackUpkeepMinute(section) * prices), 0)
-  if (standalone > 0) postExpense(game, Math.round(standalone))
+  if (game.hongKong?.extent) game.hongKong.extent.fleet = Math.max(runningFleet, game.hongKong.extent.fleet)
+  const { rails, stations, standalone } = infrastructureCosts(game)
+  if (standalone > 0) postExpense(game, Math.round(standalone * prices), undefined, 'railMaintenance')
   let total = 0
-  for (const line of game.lines) {
-    const upkeep = (maintenance.get(line.id) ?? 0) + allTrack(line).filter((section) => !section.rails).reduce((sum, section) =>
-      sum + trackUpkeepMinute(section), 0)
-    postExpense(game, Math.round(total + upkeep) - Math.round(total), line.id)
+  for (const [id, cost] of rails) {
+    const upkeep = cost * prices
+    postExpense(game, Math.round(total + upkeep) - Math.round(total), id, 'railMaintenance')
     total += upkeep
-    for (const id of lineStationIds(line)) {
-      const entries = byStation.get(id) ?? []
-      entries.push(line.id)
-      byStation.set(id, entries)
-    }
   }
   for (const station of game.stations) {
-    const entries = byStation.get(station.id) ?? []
+    const entries = stations.get(station.id) ?? []
     const operating = entries.filter((id) => active.get(id)?.has(station.id))
     const amount = Math.round(prices * (operating.length ? HKD.stationMinute * station.level + (station.interchange ? 36 : 0) : HKD.idleStationMinute))
     const charging = operating.length ? operating : entries
-    if (!charging.length) postExpense(game, amount)
-    else charging.forEach((id, i) => postExpense(game, Math.floor(amount * (i + 1) / charging.length) - Math.floor(amount * i / charging.length), id))
+    if (!charging.length) postExpense(game, amount, undefined, 'stationCosts')
+    else charging.forEach((id, i) => postExpense(game, Math.floor(amount * (i + 1) / charging.length) -
+      Math.floor(amount * i / charging.length), id, 'stationCosts'))
   }
 }
 

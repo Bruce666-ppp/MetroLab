@@ -180,8 +180,16 @@ export interface Totals {
   subsidy: number
   rewards: number
   expenses: number
+  energy: number
+  crew: number
+  vehicleMaintenance: number
+  railMaintenance: number
+  stationCosts: number
   construction: number
   fleetCapital: number
+  stationCapital: number
+  trackCapital: number
+  demolitionCapital: number
   salvage: number
 }
 
@@ -199,6 +207,11 @@ export interface LineActivity {
   departures: number
   fares: number
   expenses: number
+  arrivals?: number
+  boardDenied?: number
+  intervalMinutes?: number
+  countedIntervals?: number
+  terminalTimes?: Record<string, number>
 }
 
 export interface HongKongOperations {
@@ -209,6 +222,14 @@ export interface HongKongOperations {
   poorlyServed?: Record<string, number>
   waitMinutes?: number
   boardings?: number
+  extent?: ServiceExtent
+}
+
+export interface ServiceExtent {
+  population: number
+  coveredPopulation: number
+  coveredJobs: number
+  fleet: number
 }
 
 export interface SegmentActivity { passengers: number; seats: number; peak: number }
@@ -269,9 +290,13 @@ export interface OperatingReport {
   boardings: number
   poorlyServed: number
   estimatedDays: number
+  extent?: ServiceExtent
+  lines?: Record<string, Pick<LineActivity, 'boarded' | 'fares' | 'expenses' | 'arrivals' | 'departures'>>
+  stationTotals?: { entries: number; exits: number; denials: number }
 }
 export interface OperatingBook {
   periods: Partial<Record<ReportPeriod, OperatingReport>>
+  previous?: Partial<Record<ReportPeriod, OperatingReport>>
   lastAdvance?: OperatingReport
 }
 

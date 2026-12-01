@@ -445,6 +445,7 @@
     "control": "放置軌道控制點"
   },
   "operations": {
+    "observedInterval": "實測總站班距",
     "scheduled": "已有排定班次",
     "closed": "非營運時段",
     "title": "營運管理",
@@ -491,6 +492,24 @@
     }
   },
   "calendar": {
+    "accounts": "建設及營運帳目",
+    "trackCapital": "軌道工程及接駁",
+    "stationCapital": "車站及換乘設施",
+    "demolitionCapital": "拆除工程",
+    "energy": "牽引用電",
+    "crew": "列車人員",
+    "vehicleMaintenance": "車輛保養及停放",
+    "trackMaintenance": "基礎設施維護",
+    "stationCosts": "車站營運",
+    "legacyCapital": "舊存檔未分項建設支出",
+    "legacyExpenses": "舊存檔未分項營運支出",
+    "peakPopulation": "最高覆蓋時的服務人口",
+    "peakJobs": "最高覆蓋時的服務職位",
+    "peakFleet": "最高在運列車數",
+    "previous": "與上一期比較",
+    "compareLines": "比較各路線營運",
+    "allLines": "所有路線",
+    "previousBoardings": "上一期登車人次",
     "localTime": "香港本地時間",
     "weekday": "平日",
     "weekend": "週末",

@@ -77,7 +77,16 @@ export function advanceGame(previous: GameState, minutes: number): GameState {
       access = cachedAccess(city, game, served)
     }
     trackLength ??= game.lines.reduce((length, line) => length + lineLength(line), 0)
-    coverage ??= cityCoverage(city, game, access).coverage
+    if (coverage === undefined) {
+      const reach = cityCoverage(city, game, access)
+      coverage = reach.coverage
+      if (game.hongKong) {
+        const earlier = game.hongKong.extent
+        game.hongKong.extent = { population: reach.population, coveredPopulation: Math.max(earlier?.coveredPopulation ?? 0,
+          Math.round(coverage * reach.population)), coveredJobs: Math.max(earlier?.coveredJobs ?? 0, Math.round(reach.jobCoverage * reach.jobs)),
+          fleet: earlier?.fleet ?? 0 }
+      }
+    }
     applyOperatingMinute(game, coverage, trackLength)
     grantMilestones(game, coverage)
     if (game.minute % 60 === 0) {

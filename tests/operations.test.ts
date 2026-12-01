@@ -6,6 +6,7 @@ import { gameMetrics, lineDetails, networkReach } from '../src/engine/analytics.
 import { DAY } from '../src/engine/calendar.ts'
 import { compatibleOrders } from '../src/engine/fleetPlanning.ts'
 import { quoteLine } from '../src/engine/planning.ts'
+import { operatingReport, previousOperatingReport } from '../src/engine/reports.ts'
 import { makeRoutingNetwork, routesFrom } from '../src/engine/routing.ts'
 import { stockAvailable, vehiclePrice } from '../src/engine/rollingStock.ts'
 import { loadGame, saveGame, SAVE_KEY } from '../src/engine/save.ts'
@@ -192,4 +193,37 @@ test('actual station entries and exits remain distinct from boarding, transfer a
   assert.ok(arrived.today.arrived >= capacity)
   const remaining = [...Object.values(arrived.queues).flat(), ...arrived.egress, ...arrived.trains.flatMap((train) => train.loads)]
   assert.equal(arrived.lifetime.demand, arrived.lifetime.arrived + arrived.lifetime.unmet + remaining.reduce((sum, group) => sum + group.count, 0))
+})
+
+test('capital and running expenses reconcile to cash and the line report', () => {
+  const start = opening()
+  const game = advanceGame(act(start, build), 100)
+  const totals = game.lifetime, id = game.lines[0].id
+  assert.ok(totals.energy > 0 && totals.crew > 0 && totals.vehicleMaintenance > 0)
+  assert.ok(totals.trackCapital > 0 && totals.stationCapital > 0 && totals.fleetCapital > 0)
+  assert.equal(totals.expenses, totals.energy + totals.crew + totals.vehicleMaintenance + totals.railMaintenance + totals.stationCosts)
+  assert.equal(totals.construction, totals.trackCapital + totals.stationCapital + totals.fleetCapital + totals.demolitionCapital)
+  assert.equal(game.funds, start.funds + totals.fares - totals.expenses - totals.construction + totals.salvage)
+  const report = operatingReport(game, 'day')
+  assert.equal(report.lines?.[id].fares, totals.fares)
+  assert.equal(report.lines?.[id].expenses, totals.expenses)
+  assert.ok(report.extent?.fleet && report.extent.coveredPopulation > 0 && report.extent.coveredJobs > 0)
+  assert.ok(report.stationTotals?.entries)
+})
+
+test('report comparisons roll over calendar periods and persist both accounts', () => {
+  const start = act({ ...opening(), calendarStart: '1979-12-31', minute: DAY - 30 }, build)
+  const worked = advanceGame(start, 90)
+  for (const period of ['day', 'month', 'quarter', 'year'] as const) {
+    const earlier = previousOperatingReport(worked, period)
+    const current = operatingReport(worked, period)
+    assert.equal(earlier?.to, DAY)
+    assert.equal(current.from, DAY)
+    assert.ok(earlier.totals.fleetCapital > 0)
+    assert.ok(earlier.totals.expenses && current.totals.expenses)
+    assert.equal(earlier.totals.expenses + current.totals.expenses, worked.lifetime.expenses)
+  }
+  const slot = storage()
+  saveGame(slot, worked)
+  assert.deepEqual(loadGame(slot)?.game.operatingBook, worked.operatingBook)
 })

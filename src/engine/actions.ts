@@ -158,11 +158,11 @@ export function applyAction(current: GameState, action: Action): Result {
     synchronizeRails(game)
     return refreshBranches(game)
   }
-  const finish = (id?: string, cost = 0, railsReady = false): Result => {
+  const finish = (id?: string, cost = 0, railsReady = false, capital?: { station?: number; demolition?: number }): Result => {
     if (!canAfford(current, cost)) return { error: 'funds' }
     if (city.hongKong && !railsReady && ['saveLine', 'saveBranch', 'removeBranch', 'moveStation', 'insertStation', 'removeStation',
       'removeLine', 'removeSection'].includes(action.type) && !updateInfrastructure()) return { error: 'branchAttachment' }
-    if (cost) spendCapital(game, cost)
+    if (cost) spendCapital(game, cost, capital?.station, capital?.demolition)
     const edited = ['saveLine', 'saveBranch', 'removeBranch', 'moveStation', 'insertStation', 'removeStation', 'removeLine',
       'removeSection', 'skipStop', 'removeStationTracks', 'throughLine', 'interchange', 'upgradeStation'].includes(action.type)
     const procurement = city.hongKong && edited ? replanEditedLines(current, game,
@@ -183,8 +183,10 @@ export function applyAction(current: GameState, action: Action): Result {
 
   const finishDemolition = (id?: string, stationCost = 0): Result => {
     if (city.hongKong && !updateInfrastructure()) return { error: 'branchAttachment' }
-    return finish(id, demolitionCost(current, game, stationCost), true)
+    const demolition = demolitionCost(current, game, stationCost)
+    return finish(id, demolition, true, { demolition })
   }
+  const plannedCapital = (quote: LineQuote) => ({ station: quote.stationsCost + quote.interchangeCost, demolition: quote.demolition })
 
   function cutService(line: Line, cuts: Set<TrackSection>) {
     const parts = splitService(game, line, cuts)
@@ -277,7 +279,7 @@ export function applyAction(current: GameState, action: Action): Result {
       const station = newStation(city, game, roundPoint(action.point), 'station-' + number, number, action.method)
       if (typeof station === 'string') return { error: station }
       game.stations.push(station)
-      return finish(station.id, station.builtCost)
+      return finish(station.id, station.builtCost, false, { station: station.builtCost })
     }
     case 'insertStation': {
       const quote = quoteInsertion(game, action.point, action.lineIds)
@@ -319,7 +321,7 @@ export function applyAction(current: GameState, action: Action): Result {
           remapTrain(train, previous.get(line.id)!, line, hit.end ? undefined : { section: hit.section, offset: hit.offset, station: station.id })
         }
       }
-      return finish(station.id, quote.cost, true)
+      return finish(station.id, quote.cost, true, { station: quote.cost })
     }
     case 'renameStation':
     case 'interchange':
@@ -341,13 +343,13 @@ export function applyAction(current: GameState, action: Action): Result {
         station.interchange = true
         const cost = interchangePrice(game)
         if (city.hongKong) station.builtCost += cost
-        return finish(station.id, cost)
+        return finish(station.id, cost, false, { station: cost })
       }
       if (station.level === 3) return { error: 'maxLevel' }
       const cost = upgradePrice(station, game)
       station.level = clamp(station.level + 1, 1, 3) as StationLevel
       if (city.hongKong) station.builtCost += cost
-      return finish(station.id, cost)
+      return finish(station.id, cost, false, { station: cost })
     }
     case 'skipStop':
     case 'removeStationTracks':
@@ -449,7 +451,7 @@ export function applyAction(current: GameState, action: Action): Result {
         } else if (keepService) {
           for (const train of game.trains) if (train.lineId === old.id) remapTrain(train, previous, old)
         } else reviseService(new Set([old.id]))
-        return finish(old.id, quote.cost, true)
+        return finish(old.id, quote.cost, true, plannedCapital(quote))
       }
       const id = 'line-' + game.nextId++
       const number = Math.max(0, ...game.lines.map((line) => line.number)) + 1
@@ -457,7 +459,7 @@ export function applyAction(current: GameState, action: Action): Result {
         ...(city.hongKong ? { builtCost: quote.cost, fare: initialFare(game), suspended: false,
           operations: { mode: action.design.initialOperations ?? 'auto', settings: {} },
           ...(action.design.scheduled ? { works: scheduleWorks(game, design.track.concat(Object.values(openEnds)), quote.newStations.length) } : {}) } : {}) })
-      return finish(id, quote.cost)
+      return finish(id, quote.cost, false, plannedCapital(quote))
     }
     case 'saveBranch': {
       let line = game.lines.find((entry) => entry.id === action.id)
@@ -494,7 +496,7 @@ export function applyAction(current: GameState, action: Action): Result {
         }
       }
       line.builtCost = (line.builtCost ?? 0) + quote.cost
-      return finish(line.id, quote.cost)
+      return finish(line.id, quote.cost, false, plannedCapital(quote))
     }
     case 'removeBranch': {
       const line = game.lines.find((entry) => entry.id === action.id)

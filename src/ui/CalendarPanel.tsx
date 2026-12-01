@@ -4,7 +4,7 @@ import { DAY } from '../engine/calendar.ts'
 import type { CalendarProgress } from '../engine/calendarAdvance.ts'
 import { historicEvents } from '../engine/hkHistory.ts'
 import { hongKong } from '../engine/hongKong.ts'
-import { operatingReport, reportPeriods } from '../engine/reports.ts'
+import { operatingReport, previousOperatingReport, reportPeriods } from '../engine/reports.ts'
 import { trackLength } from '../engine/track.ts'
 import { alternateModes } from '../engine/types.ts'
 import type { GameState, OperatingReport, Point, ReportPeriod } from '../engine/types.ts'
@@ -27,8 +27,9 @@ function winner<T>(rows: Record<string, T>, score: (entry: T) => number) {
     score(entry[1]) > (best ? score(best[1]) : 0) ? entry : best, undefined)
 }
 
-function ReportRows({ game, report }: { game: GameState; report: OperatingReport }) {
+function ReportRows({ game, report, previous }: { game: GameState; report: OperatingReport; previous?: OperatingReport }) {
   const { t, i18n } = useTranslation()
+  const [filter, setFilter] = useState('')
   const locale = i18n.resolvedLanguage ?? 'en'
   const totals = report.totals
   const busyLine = winner(report.lineBoardings, (value) => value)
@@ -52,9 +53,24 @@ function ReportRows({ game, report }: { game: GameState; report: OperatingReport
   })
   const seats = distances.reduce((sum, { activity, length }) => sum + activity.seats * length, 0)
   const usage = distances.reduce((sum, { activity, length }) => sum + activity.passengers * length, 0)
+  const extent = report.extent
+  const balance = (row: OperatingReport) => row.totals.fares + row.totals.subsidy - row.totals.expenses
+  const label = (id: string) => {
+    const current = game.lines.find((entry) => entry.id === id)
+    const archived = game.archivedLines?.find((entry) => entry.line.id === id)?.line
+    return current ? lineLabel(current, t, false, game) : archived ? archived.name ||
+      t('line.defaultName', { number: archived.number }) : id
+  }
+  const lines = Object.entries(report.lines ?? {}).sort(([, a], [, b]) => b.boarded - a.boarded)
+  const capital = totals.construction - totals.fleetCapital - totals.trackCapital - totals.stationCapital - totals.demolitionCapital
+  const unclassified = totals.expenses - totals.energy - totals.crew - totals.vehicleMaintenance - totals.railMaintenance - totals.stationCosts
   const rows = [
+    ['metric.population', extent ? people(extent.population) : '—'],
     ['calendar.journeys', people(totals.arrived)],
     ['calendar.averageDaily', people(totals.arrived / days)],
+    ['calendar.peakPopulation', extent ? people(extent.coveredPopulation) : '—'],
+    ['calendar.peakJobs', extent ? people(extent.coveredJobs) : '—'],
+    ['calendar.peakFleet', extent ? people(extent.fleet) : '—'],
     ['hk.railShare', totals.demand ? percent(totals.arrived / totals.demand, locale) : '—'],
     ['calendar.busiestLine', line ? lineLabel(line, t, false, game) : archived ?
       archived.name || t('line.defaultName', { number: archived.number }) : busyLine?.[0] ?? '—'],
@@ -64,14 +80,55 @@ function ReportRows({ game, report }: { game: GameState; report: OperatingReport
     ['hk.averageWait', report.boardings ? minutes(report.waitMinutes / report.boardings) : '—'],
     ['calendar.averageJourney', totals.arrived ? minutes(totals.travelMinutes / totals.arrived) : '—'],
     ['analysis.fares', money(totals.fares)], ['analysis.expenses', money(totals.expenses)],
-    ['analysis.capital', money(totals.construction)], ['calendar.operatingBalance', money(totals.fares + totals.subsidy - totals.expenses)],
+    ['analysis.capital', money(totals.construction)], ['calendar.operatingBalance', money(balance(report))],
     ['calendar.capacityUsed', seats ? percent(usage / seats, locale) : '—'],
-    ['calendar.poorlyServed', people(report.poorlyServed)],
+    ['metric.unmet', people(totals.unmet)], ['calendar.poorlyServed', people(report.poorlyServed)],
+    ['station.boarded', people(report.boardings)], ['hk.transfers', people(totals.transfers)],
+    ['station.entered', report.stationTotals ? people(report.stationTotals.entries) : '—'],
+    ['station.exited', report.stationTotals ? people(report.stationTotals.exits) : '—'],
+    ['station.boardingDenied', report.stationTotals ? people(report.stationTotals.denials) : '—'],
+  ]
+  const accounts: [string, number][] = [
+    ['operations.purchase', totals.fleetCapital], ['calendar.trackCapital', totals.trackCapital],
+    ['calendar.stationCapital', totals.stationCapital], ['calendar.demolitionCapital', totals.demolitionCapital],
+    ['calendar.energy', totals.energy], ['calendar.crew', totals.crew], ['calendar.vehicleMaintenance', totals.vehicleMaintenance],
+    ['calendar.trackMaintenance', totals.railMaintenance], ['calendar.stationCosts', totals.stationCosts],
+    ...(capital ? [['calendar.legacyCapital', capital] as [string, number]] : []),
+    ...(unclassified ? [['calendar.legacyExpenses', unclassified] as [string, number]] : []),
   ]
   return <div data-testid="operating-report" data-arrivals={totals.arrived} data-expenses={totals.expenses} data-days={days}>
     <p className="small-hint">{dateLabel({ ...game, minute: report.from }, locale)} – {dateLabel({ ...game, minute: report.to }, locale)}</p>
     <dl className="report-rows">{rows.map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd>{value}</dd></div>)}</dl>
     {report.estimatedDays > 0 && <p className="small-hint">{t('calendar.sampled', { count: report.estimatedDays })}</p>}
+    {game.hongKong && <details className="section-methods">
+      <summary>{t('calendar.accounts')}</summary>
+      <dl className="report-rows">{accounts.map(([key, value]) => <div key={key}><dt>{t(key)}</dt><dd>{money(value)}</dd></div>)}</dl>
+    </details>}
+    {previous && <details className="section-methods">
+      <summary>{t('calendar.previous')}</summary>
+      <p className="small-hint">{dateLabel({ ...game, minute: previous.from }, locale)} – {dateLabel({ ...game, minute: previous.to }, locale)}</p>
+      <dl className="report-rows">
+        <div><dt>{t('calendar.averageDaily')}</dt><dd>{people(previous.totals.arrived / Math.max(1, (previous.to - previous.from) / DAY))}</dd></div>
+        <div><dt>{t('calendar.journeys')}</dt><dd>{people(previous.totals.arrived)} → {people(totals.arrived)}</dd></div>
+        <div><dt>{t('calendar.operatingBalance')}</dt><dd>{money(balance(previous))} → {money(balance(report))}</dd></div>
+      </dl>
+    </details>}
+    {lines.length > 0 && <details className="section-methods">
+      <summary>{t('calendar.compareLines')}</summary>
+      <label className="select-field">{t('line.title')}<select value={filter} onChange={(event) => setFilter(event.target.value)}>
+        <option value="">{t('calendar.allLines')}</option>
+        {lines.map(([id]) => <option key={id} value={id}>{label(id)}</option>)}
+      </select></label>
+      {lines.filter(([id]) => !filter || id === filter).map(([id, row]) => <div className="operation-duty" key={id}>
+        <strong>{label(id)}</strong>
+        <dl className="report-rows">
+          <div><dt>{t('station.boarded')}</dt><dd>{people(row.boarded)}</dd></div>
+          <div><dt>{t('calendar.journeys')}</dt><dd>{people(row.arrivals ?? 0)}</dd></div>
+          <div><dt>{t('calendar.operatingBalance')}</dt><dd>{money(row.fares - row.expenses)}</dd></div>
+          {previous?.lines?.[id] && <div><dt>{t('calendar.previousBoardings')}</dt><dd>{people(previous.lines[id].boarded)}</dd></div>}
+        </dl>
+      </div>)}
+    </details>}
     {game.hongKong && <details className="section-methods">
       <summary>{t('calendar.otherModes')}</summary>
       <dl className="report-rows">{alternateModes.map((mode) => <div key={mode}><dt>{t('calendar.mode.' + mode)}</dt>
@@ -95,7 +152,7 @@ export function CalendarReports({ game, openLast, focus }: { game: GameState; op
       setPeriod(event.target.value as ReportPeriod)}>
       {reportPeriods.map((value) => <option key={value} value={value}>{t('calendar.periods.' + value)}</option>)}
     </select></label>
-    <ReportRows game={game} report={operatingReport(game, period)}/>
+    <ReportRows game={game} report={operatingReport(game, period)} previous={previousOperatingReport(game, period)}/>
     {game.operatingBook?.lastAdvance && <button type="button" className="action-button" onClick={openLast}>{t('calendar.lastReport')}</button>}
     {events.length > 0 && <details className="section-methods calendar-timeline">
       <summary>{t('calendar.timeline')}</summary>

@@ -271,6 +271,9 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
       <div className="section-heading"><h3>{t('hk.linePerformance')}</h3></div>
       <Rows entries={[[t('panel.stations'), number(lineStationIds(line).length, locale)], [t('hk.lineCapital'), gameMoney(game, line.builtCost ?? 0, locale)],
         [t('hk.dailyBoardings'), number(stats?.boarded ?? 0, locale)], [t('hk.peakBoardings'), number(stats?.peak ?? 0, locale)],
+        [t('calendar.journeys'), number(stats?.arrivals ?? 0, locale)], [t('station.boardingDenied'), number(stats?.boardDenied ?? 0, locale)],
+        [t('operations.observedInterval'), stats?.countedIntervals ? t('common.minutes', {
+          value: number((stats.intervalMinutes ?? 0) / stats.countedIntervals, locale, 1) }) : '—'],
         [t('hk.peakLoad'), percent(stats?.load ?? 0, locale)],
         [t('hk.averageWait'), waiting === undefined ? '—' : t('common.minutes', { value: number(waiting, locale) })],
         [t('analysis.fares'), gameMoney(game, stats?.fares ?? 0, locale)], [t('analysis.expenses'), gameMoney(game, stats?.expenses ?? 0, locale)],
