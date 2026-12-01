@@ -42,9 +42,9 @@ An item is complete after implementation and its stated validation. The working 
 
 ## 7. Map and interaction (§26–28)
 
-- [ ] Revalidate draft repair, branch colour and turnout limits, interchange symbols, demolition, physical links and explicit through running.
-- [ ] Expose modelled population, jobs, activity, OD, coverage, station and segment flows, crowding, unmet demand and operating trains.
-- [ ] Check current train, line and station details and both locales.
+- [x] Revalidate draft repair, branch colour and turnout limits, interchange symbols, demolition, physical links and explicit through running.
+- [x] Expose modelled population, jobs, activity, OD, coverage, station and segment flows, crowding, unmet demand and operating trains.
+- [x] Check current train, line and station details and both locales.
 
 ## 8. Integration and release (§30–32, §37–41)
 

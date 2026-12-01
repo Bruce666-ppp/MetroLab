@@ -135,11 +135,25 @@ export function StationPanel({ game, node, network, reach, playing, back, act, p
   const preview = stationPreview(getCity(game.cityId), game, station.position, station.id)
   const lineById = new Map(game.lines.map((line) => [line.id, line]))
   const operating = stationOperatingState(node, lineById, reach.served.has(station.id))
+  const scheduled = !!game.hongKong && operating === 'operating' && !game.trains.some((train) => {
+    const line = lineById.get(train.lineId)
+    return line && movingService(line, train, game.minute) && routeFor(line, train.routeId)?.stops.includes(station.id)
+  })
   const activity = stationPassengerCounts(game, station.id)
   const gateCounts: [ReactNode, ReactNode][] = game.hongKong ? [
     [t('station.entered'), number(activity.entered, locale)], [t('station.exited'), number(activity.exited, locale)],
+    [t('hk.peakBoardings'), number(activity.peakBoarded, locale)],
     [t('station.boardingDenied'), number(activity.boardingDenied, locale)], [t('station.entryDenied'), number(activity.entryDenied, locale)],
   ] : []
+  if (game.hongKong) {
+    const waits = services.flatMap(({ lineId }) => {
+      const line = lineById.get(lineId)!
+      return lineDetails(game, line).services.filter((entry) => routeFor(line, entry.routeId)?.stops.includes(station.id))
+        .map((entry) => entry.interval)
+    })
+      .filter((value): value is number => value !== undefined)
+    gateCounts.push([t('hk.averageWait'), waits.length ? t('common.minutes', { value: number(Math.min(...waits) / 2, locale, 1) }) : '—'])
+  }
   const interchange = interchangePrice(game)
   return <div className="detail-panel" data-testid="station-detail" data-id={station.id}>
     <BackButton onClick={back}/>
@@ -147,8 +161,8 @@ export function StationPanel({ game, node, network, reach, playing, back, act, p
       <span className="detail-icon"><MapPin size={22}/></span>
       <div><p className="section-label">{t('stationNode.kind.' + kind)} · {t('station.level', { level: station.level })}</p><h2>{name}</h2></div>
     </div>
-    <div className="status-label"><span className={operating === 'operating' ? 'active-dot' : 'paused-dot'}/>
-      <span>{t('stationNode.operating.' + operating)}</span>
+    <div className="status-label"><span className={operating === 'operating' && !scheduled ? 'active-dot' : 'paused-dot'}/>
+      <span>{t(scheduled ? 'operations.scheduled' : 'stationNode.operating.' + operating)}</span>
       <span className="secondary-status">{t('stationNode.' + node.construction)}</span>
     </div>
     {station.names && <p className="station-other-name">{locale === 'zh-HK' ? station.names.en : station.names.zh}</p>}
@@ -226,6 +240,11 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
   const stats = game.hongKong?.lineActivity[line.id]
   const construction = line.works && !serviceOpen(line, game.minute) ? line.works : undefined
   const period = line.operations?.plan && runningBand(game, line.operations.plan)
+  const runningTrains = trains.filter((train) => movingService(line, train, game.minute))
+  const currentLoad = active ? runningTrains.reduce((sum, train) => sum + trainLoad(train), 0) /
+    runningTrains.reduce((sum, train) => sum + train.capacity, 0) : undefined
+  const fleetModels = [...new Set(trains.map((train) => train.vehicle ?
+    stock[train.vehicle.model].name + ' · ' + t('operations.cars', { count: train.vehicle.cars }) : t('train.legacyModel')))]
   const service = line.stops.length >= 2
   const price = line.operations?.plan ? vehiclePrice(game, line.operations.plan) : trainPrice(game)
   const candidate = cut === 'head' || cut === 'tail' ? cut : cut ? Number(cut) : undefined
@@ -270,6 +289,7 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
     {game.hongKong && <section className="detail-section">
       <div className="section-heading"><h3>{t('hk.linePerformance')}</h3></div>
       <Rows entries={[[t('panel.stations'), number(lineStationIds(line).length, locale)], [t('hk.lineCapital'), gameMoney(game, line.builtCost ?? 0, locale)],
+        [t('operations.model'), fleetModels.join(', ') || '—'], [t('train.loadFactor'), percent(currentLoad, locale)],
         [t('hk.dailyBoardings'), number(stats?.boarded ?? 0, locale)], [t('hk.peakBoardings'), number(stats?.peak ?? 0, locale)],
         [t('calendar.journeys'), number(stats?.arrivals ?? 0, locale)], [t('station.boardingDenied'), number(stats?.boardDenied ?? 0, locale)],
         [t('operations.observedInterval'), stats?.countedIntervals ? t('common.minutes', {

@@ -126,7 +126,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   const locale = i18n.resolvedLanguage ?? 'en'
   const city = getCity(game.cityId)
   const hongKong = Boolean(city.hongKong)
-  const mapLayers = hongKong ? layers : layers.filter((layer) => !['employment', 'flow', 'stationFlow', 'unmet'].includes(layer))
+  const mapLayers = hongKong ? layers : layers.filter((layer) => !['employment', 'activity', 'od', 'flow', 'stationFlow', 'unmet', 'trains'].includes(layer))
   const layer = mapLayers.includes(savedLayer) ? savedLayer : 'standard'
   const hour = Math.floor(game.minute / 60)
   const analysisClock = useMemo(() => ({ calendarStart: game.calendarStart, minute: hour * 60 }), [game.calendarStart, hour])
@@ -933,7 +933,8 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
           </g>
         }))}
         {visibleTrains.map(({ train, line, station }) =>
-          <AnimatedTrain key={train.id} train={train} line={line} station={station} scale={scale} interpolate={speed > 0 && speed <= 4}/>)}
+          <AnimatedTrain key={train.id} train={train} line={line} station={station} scale={scale}
+            emphasized={layer === 'trains'} interpolate={speed > 0 && speed <= 4}/>)}
       </g>
       {previewPoint && preview && <g pointerEvents="none" transform={'translate(' + previewPoint.x + ' ' + previewPoint.y + ')'}>
         {!hongKong && <circle r={preview.radius} className={'coverage-ring ' + (previewError ? 'invalid' : 'preview')} vectorEffect="non-scaling-stroke" />}
@@ -971,12 +972,12 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
     </div>}
     {hongKong && tool === 'station' && !insertionPoint && <div className="station-method"><MethodSelector value={stationMethod} change={setStationMethod}/></div>}
     <div className="map-mapkey">
-      {layer === 'engineering' ? <EngineeringLegend hongKong={hongKong}/> : layer === 'standard' ? <div className="map-scale" aria-hidden="true">
+      {layer === 'engineering' ? <EngineeringLegend hongKong={hongKong}/> : layer === 'standard' || layer === 'trains' ? <div className="map-scale" aria-hidden="true">
         <span style={{ width: scaleDistance * scale }}>{t('map.meters', { value: unitsToMeters(scaleDistance) })}</span>
       </div> : <div className="layer-key" style={{ '--layer-color': chartColor } as React.CSSProperties}>
         <span>{t('map.low')}</span><i /><span>{t('map.high')}</span>
       </div>}
-      {hongKong && ['population', 'employment', 'demand', 'coverage', 'flow'].includes(layer) &&
+      {hongKong && ['population', 'employment', 'activity', 'demand', 'od', 'trains', 'coverage', 'flow'].includes(layer) &&
         <span className="layer-caption">{t('hk.legend.' + layer)}</span>}
       <span className="pan-tip"><Hand size={13} />{t('map.panTip')}</span>
     </div>

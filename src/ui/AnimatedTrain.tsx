@@ -4,8 +4,8 @@ import { routeFor } from '../engine/services.ts'
 import { trainPosition } from '../engine/trains.ts'
 import type { Line, Station, TrackSection, Train } from '../engine/types.ts'
 
-export const AnimatedTrain = memo(function AnimatedTrain({ train, line, station, scale, interpolate }: {
-  train: Train; line: Line; station: Station; scale: number; interpolate: boolean
+export const AnimatedTrain = memo(function AnimatedTrain({ train, line, station, scale, interpolate, emphasized }: {
+  train: Train; line: Line; station: Station; scale: number; interpolate: boolean; emphasized: boolean
 }) {
   const glyph = useRef<SVGGElement>(null)
   const previous = useRef<{ section?: TrackSection; direction: Train['direction']; progress: number }>(undefined)
@@ -40,6 +40,7 @@ export const AnimatedTrain = memo(function AnimatedTrain({ train, line, station,
   }, [section, train.at, train.direction, train.phase, progress, station, interpolate, line.color])
 
   return <g ref={glyph} data-testid="map-train" data-train={train.id} className="train-dot">
+    {emphasized && <circle r={14 / scale} fill={line.color} opacity=".24"/>}
     <rect x={-11 / scale} y={-4 / scale} width={22 / scale} height={8 / scale} rx={3.5 / scale}
       stroke="#f7fff5" fill={line.color} strokeWidth="1.65" vectorEffect="non-scaling-stroke"/>
     {scale >= .95 && <path d={`M${-7 / scale},${-1.4 / scale}h${12 / scale}m${3 / scale},0v${2.8 / scale}`}

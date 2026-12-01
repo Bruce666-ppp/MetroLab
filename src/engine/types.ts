@@ -4,7 +4,7 @@ export type Mode = 'career' | 'sandbox'
 export type Direction = 1 | -1
 export type Speed = 0 | 1 | 2 | 4 | 8 | 12 | 24
 export type Layer = 'standard' | 'population' | 'employment' | 'demand' | 'coverage' | 'flow' | 'stationFlow' | 'unmet' |
-  'congestion' | 'accessibility' | 'engineering'
+  'congestion' | 'accessibility' | 'engineering' | 'activity' | 'od' | 'trains'
 export type StationLevel = 1 | 2 | 3
 export type TrackMethod = 'underground' | 'elevated' | 'atGrade'
 export type TrackStructure = 'shallow' | 'deep' | 'mountain' | 'subsea' | 'portal'
@@ -243,6 +243,7 @@ export interface StationActivity {
   exited?: number
   boardingDenied?: number
   entryDenied?: number
+  peakBoarded?: number
 }
 
 export interface GameState {

@@ -12,6 +12,7 @@ export const layerColors: Record<Layer, string> = {
   standard: '#087e69', population: '#9157ab', employment: '#337dba', demand: '#d68043', flow: '#326d92',
   coverage: '#258b78', congestion: '#cc5c51', accessibility: '#4279c4', engineering: '#1a7854',
   stationFlow: '#326d92', unmet: '#cb6b36',
+  activity: '#9d6589', od: '#9a5d32', trains: '#287c68',
 }
 
 interface Props {

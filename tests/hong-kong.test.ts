@@ -485,7 +485,7 @@ test('station IDs connect passengers and serving lines across edits, shared trac
   const saved = loadGame(io)!.game
   assert.deepEqual(buildStationNetwork(saved.stations, saved.lines), nodes)
   assert.deepEqual(stationPassengerCounts(saved, hub), {
-    requested: 15, boarded: 5, alighted: 3, transferred: 2, waiting: 4, entered: 0, exited: 0, boardingDenied: 0, entryDenied: 0,
+    requested: 15, boarded: 5, alighted: 3, transferred: 2, waiting: 4, entered: 0, exited: 0, boardingDenied: 0, entryDenied: 0, peakBoarded: 0,
   })
 })
 

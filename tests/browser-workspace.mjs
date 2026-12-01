@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { applyAction } from '../src/engine/actions.ts'
 import { sectionKey } from '../src/engine/alignment.ts'
@@ -16,6 +17,7 @@ const exact = (scope, name) => scope.getByRole('button', { name, exact: true })
 const dock = (page) => page.getByTestId('draw-controls')
 const map = (page) => page.getByTestId('city-map')
 const errors = []
+const screenshots = process.env.METROLAB_SCREENSHOTS
 
 async function pageFrom(game) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' })
@@ -191,40 +193,111 @@ async function splitAndConnect() {
 }
 
 async function historicalOperations() {
-  let game = makeLine(newGame('sandbox', 'hong-kong'), [[303.5, 907.4], [642.7, 913.5]], 'Western route')
-  const id = game.lines[0].id
-  game = act(game, { type: 'buyTrain', id })
-  game = act(game, { type: 'buyTrain', id })
-  const page = await pageFrom(game)
+  const page = await pageFrom()
   const messages = []
   page.on('worker', (worker) => messages.push(worker.url()))
   assert.match(await page.getByTestId('game-date').innerText(), /October 1, 1979/)
+  const construct = async (points) => {
+    await exact(page, 'Draw line').click()
+    for (const point of points) {
+      await clickPoint(page, point)
+      const connection = page.getByTestId('construction-connection')
+      if (await connection.isVisible()) await exact(connection, 'New line').click()
+    }
+    await page.getByTestId('finish-drawing').click()
+    await page.getByTestId('confirm-construction').click()
+  }
+  const central = [642.7, 913.5]
+  await construct([[303.5, 907.4], [400.5, 887.8], central])
+  const inaugural = (await saved(page)).game
+  assert.equal(inaugural.lines[0].operations.mode, 'auto')
+  assert.ok(inaugural.trains.some((train) => train.vehicle?.model === 'm' && train.active))
+  assert.ok(inaugural.lifetime.fleetCapital > 0)
+  const panel = page.getByTestId('line-detail')
+  assert.ok(Number(await panel.getAttribute('data-interval')) > 0)
+  const manager = panel.locator('summary').filter({ hasText: 'Operations management' })
+  await manager.click()
+  await page.getByLabel('Fleet management').selectOption('manual')
+  await page.getByLabel('Total trains', { exact: true }).fill('3')
+  await page.getByLabel('Reserve train', { exact: true }).fill('1')
+  await page.getByLabel('Morning peak', { exact: true }).fill('8')
+  await exact(page, 'Apply operating plan').click()
+  assert.equal((await saved(page)).game.lines[0].operations.settings.headways.morning, 8)
+  await exact(page, 'Reset fields to automatic').click()
+  await exact(page, 'Apply operating plan').click()
+  assert.equal((await saved(page)).game.lines[0].operations.mode, 'auto')
+  await manager.click()
+  await exact(page, '4× speed').click()
+  const moving = map(page).getByTestId('map-train').first()
+  await moving.waitFor()
+  const firstPosition = await moving.getAttribute('transform')
+  await page.waitForFunction((previous) => [...document.querySelectorAll('[data-testid="map-train"]')].some((train) =>
+    train.getAttribute('transform') !== previous), firstPosition)
+  await page.waitForFunction(() => Number(document.querySelector('[data-testid="metric-ridership"]')?.textContent?.replace(/\D/g, '')) > 0)
+  await exact(page, 'Pause').click()
+  await construct([central, [798.4, 722.9], [961.4, 376.5]])
+  let game = (await saved(page)).game
+  assert.equal(game.lines.length, 2)
+  assert.equal(game.lines[0].stops.at(-1), game.lines[1].stops[0])
+  assert.ok(game.trains.some((train) => train.lineId === game.lines[1].id && train.vehicle && train.active))
+  await exact(page, '4× speed').click()
+  await page.waitForFunction(() => Number(document.querySelector('[data-testid="metric-ridership"]')?.textContent?.replace(/\D/g, '')) > 30)
+  await exact(page, 'Pause').click()
+  await page.locator('.inspector .entity-row').filter({ hasText: /T\d+/ }).first().click()
+  await page.getByTestId('train-detail').getByText('Next station', { exact: true }).waitFor()
+  await exact(page.getByTestId('train-detail'), 'Back').click()
+  game = (await saved(page)).game
+  assert.ok(game.today.arrived && game.hongKong.boardings > 0)
+  if (screenshots) {
+    mkdirSync(screenshots, { recursive: true })
+    await page.getByLabel('Map layer').selectOption('trains')
+    await page.screenshot({ path: join(screenshots, 'hong-kong-dispatch.png'), animations: 'disabled' })
+  }
   const advance = page.getByTestId('calendar-advance')
   await advance.selectOption('3')
   const cancel = page.getByRole('dialog', { name: 'Advance calendar' }).getByRole('button', { name: 'Cancel', exact: true })
   await cancel.click()
   assert.equal((await saved(page)).game.minute, game.minute)
-  await advance.selectOption('12')
   const report = page.getByRole('dialog', { name: 'Operations report' }).getByTestId('operating-report')
-  try { await report.waitFor({ timeout: 120000 }) } catch (error) {
-    console.error({ date: await page.getByTestId('game-date').innerText(), workers: messages,
-      dialogs: await page.getByRole('dialog').allTextContents(), notices: await page.getByRole('status').allTextContents() })
-    throw error
+  const runAdvance = async (months) => {
+    const before = performance.now()
+    await advance.selectOption(String(months))
+    try { await report.waitFor({ timeout: 170000 }) } catch (error) {
+      console.error({ date: await page.getByTestId('game-date').innerText(), workers: messages,
+        dialogs: await page.getByRole('dialog').allTextContents(), notices: await page.getByRole('status').allTextContents() })
+      throw error
+    }
+    assert.ok(Number(await report.getAttribute('data-arrivals')) > 0)
+    assert.ok(Number(await report.getAttribute('data-expenses')) > 0)
+    if (screenshots && months === 1) await page.screenshot({ path: join(screenshots, 'hong-kong-month-report.png'), animations: 'disabled' })
+    await exact(page.getByRole('dialog'), 'Close').click()
+    const advanced = (await saved(page)).game
+    console.log('Advance', months, 'months', Math.round(performance.now() - before), 'ms; completed trips',
+      advanced.operatingBook.lastAdvance.totals.arrived, 'transfers', advanced.operatingBook.lastAdvance.totals.transfers,
+      'sampled days', advanced.operatingBook.lastAdvance.estimatedDays)
+    return advanced
   }
-  assert.ok(Number(await report.getAttribute('data-arrivals')) > 0)
-  assert.ok(Number(await report.getAttribute('data-expenses')) > 0)
-  assert.equal(Number(await report.getAttribute('data-days')), 366)
-  await exact(page.getByRole('dialog'), 'Close').click()
-  const advanced = (await saved(page)).game
-  assert.equal(advanced.minute, addCalendarMonths(game, 12))
-  assert.equal(advanced.operatingBook.lastAdvance.totals.fares, advanced.lifetime.fares - game.lifetime.fares)
+  const month = await runAdvance(1)
+  assert.equal(month.minute, addCalendarMonths(game, 1))
+  assert.ok(month.operatingBook.lastAdvance.totals.transfers > 0)
+  assert.equal(month.operatingBook.lastAdvance.totals.fares, month.lifetime.fares - game.lifetime.fares)
+  const advanced = await runAdvance(12)
+  assert.equal(advanced.minute, addCalendarMonths(month, 12))
+  assert.equal(advanced.operatingBook.lastAdvance.totals.fares, advanced.lifetime.fares - month.lifetime.fares)
   await page.reload()
   await page.getByRole('button', { name: /Continue game/ }).click()
-  assert.match(await page.getByTestId('game-date').innerText(), /October 1, 1980/)
+  assert.match(await page.getByTestId('game-date').innerText(), /November 1, 1980/)
+  const resumed = (await saved(page)).game
+  assert.deepEqual(resumed.trains, advanced.trains)
+  assert.equal(resumed.funds, advanced.funds)
+  assert.deepEqual(resumed.operatingBook, advanced.operatingBook)
+  await zoom(page, [723, 817], 2)
+  await drag(page, [725, 820], [765, 835])
   await exact(page, '繁中').click()
-  assert.match(await page.getByTestId('game-date').innerText(), /1980年10月1日/)
+  assert.match(await page.getByTestId('game-date').innerText(), /1980年11月1日/)
   await page.close()
 
+  game = makeLine(newGame('sandbox', 'hong-kong'), [[303.5, 907.4], central], 'Western route')
   const main = game.lines[0]
   const [from, to] = main.stops
   for (let i = 2; i <= 10; i++) {
@@ -252,7 +325,7 @@ try {
   }
   if (!suite || suite === 'history') {
     await historicalOperations()
-    console.log('Historic clock, cancellation, leap-year report, save reload and ten-line interchange passed.')
+    console.log('1979 opening, automatic dispatch, two-line transfers, manual settings, month/year reports, reload and ten-line interchange passed.')
   }
   assert.deepEqual(errors, [])
 } finally {

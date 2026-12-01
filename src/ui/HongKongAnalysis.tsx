@@ -1,4 +1,5 @@
 import { memo, useMemo } from 'react'
+import { calendarDayType, DAY } from '../engine/calendar.ts'
 import { hongKong, walkCells } from '../engine/hongKong.ts'
 import { demandDirections, demandSurface } from '../engine/hongKongDemand.ts'
 import { historicalProfile } from '../engine/hkHistory.ts'
@@ -17,8 +18,17 @@ export const HongKongAnalysis = memo(function HongKongAnalysis({ layer, clock, u
   stations: Station[]; served: Set<string>; zone?: string; station?: Station; preview?: Point
 }) {
   const profile = historicalProfile(clock)
-  const model = useMemo(() => layer === 'demand' ? demandSurface(clock) : layer === 'unmet' ?
-    hongKong.zones.map(({ id }) => (unmet?.[id] ?? 0) / 18) : [], [layer, clock, unmet])
+  const model = useMemo(() => {
+    if (layer === 'demand') return demandSurface(clock)
+    if (layer === 'unmet') return hongKong.zones.map(({ id }) => (unmet?.[id] ?? 0) / 18)
+    if (layer !== 'activity') return []
+    const hour = clock.minute % DAY / 60
+    const work = calendarDayType(clock, true) === 'weekday' && hour >= 8 && hour < 19 ? .75 : .12
+    const shops = hour >= 10 && hour < 22 ? .68 : .08
+    const school = hour >= 8 && hour < 16 ? work * .8 : .015
+    return profile.zones.map((zone, i) => (zone.jobs * work + (zone.shops + zone.leisure + zone.visitors) * shops +
+      zone.students * school + zone.health * (.2 + work * .5)) / Math.max(.05, hongKong.zones[i].areaKm2) / 65)
+  }, [layer, clock, profile, unmet])
   const coverageLayer = layer === 'coverage' || layer === 'accessibility'
   const shaded = layer === 'population' || layer === 'employment' || coverageLayer
   const covered = useMemo(() => coverageLayer ? coveredCells(layer === 'coverage' ? stations : stations.filter((stop) => served.has(stop.id))) :
@@ -55,9 +65,10 @@ export const HongKongAnalysis = memo(function HongKongAnalysis({ layer, clock, u
   }, [layer, covered, prospective, profile])
   const selected = zone && zonesById.get(zone)
   const region = typeof selected === 'number' ? hongKong.zones[selected] : undefined
-  const preferred = useMemo(() => layer === 'demand' && region ? demandDirections(region.id, clock).destinations : [], [layer, region, clock])
+  const preferred = useMemo(() => (layer === 'demand' || layer === 'od') && region ?
+    demandDirections(region.id, clock).destinations : [], [layer, region, clock])
   const maximum = preferred[0]?.trips ?? 1
-  return <g pointerEvents="none" className="hk-analysis" aria-hidden="true">
+  return <g pointerEvents="none" className="hk-analysis" data-layer={layer} aria-hidden="true">
     {(shadePaths.length > 0 || model.length > 0) && <defs><clipPath id="hk-analysis-land"><path d={land} fillRule="evenodd"/></clipPath></defs>}
     {shadePaths.length > 0 && <g clipPath="url(#hk-analysis-land)">{shadePaths.map(({ opacity, d }) =>
       <path key={opacity} d={d} fill={shaded ? layerColors[layer] : layerColors.coverage}

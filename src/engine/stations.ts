@@ -79,6 +79,7 @@ export function stationPassengerCounts(game: GameState, id: string) {
     exited: activity?.exited ?? 0,
     boardingDenied: activity?.boardingDenied ?? 0,
     entryDenied: activity?.entryDenied ?? 0,
+    peakBoarded: activity?.peakBoarded ?? 0,
     waiting: waitingAt(game, id),
   }
 }

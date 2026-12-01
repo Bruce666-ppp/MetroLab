@@ -54,11 +54,15 @@ export function stationPreview(city: City, game: GameState, position: Point, ign
   let population = 0
   let jobs = 0
   if (city.hongKong) {
+    const profile = historicalProfile(game)
     for (const index of walkCells(position, level).keys()) {
       const cell = city.hongKong.cells[index]
-      population += cell.residents
-      jobs += cell.jobs
+      const baseline = city.hongKong.zones[cell.zone], now = profile.zones[cell.zone]
+      population += cell.residents * now.residents / Math.max(1, baseline.residents)
+      jobs += cell.jobs * now.jobs / Math.max(1, baseline.jobs)
     }
+    population = Math.round(population)
+    jobs = Math.round(jobs)
   } else {
     for (const district of city.districts) {
       const samples = city.tripSamples.get(district.id) ?? []

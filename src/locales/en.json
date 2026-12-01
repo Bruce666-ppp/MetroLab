@@ -116,6 +116,9 @@
     "showPlan": "Show plan view"
   },
   "layer": {
+    "activity": "Activity centres",
+    "od": "Travel directions",
+    "trains": "Trains in service",
     "stationFlow": "Station boardings",
     "unmet": "Rail service gaps",
     "standard": "City map",
@@ -966,6 +969,9 @@
     "legend": {
       "population": "Residents per 250 m cell",
       "employment": "Jobs per 250 m cell",
+      "activity": "Estimated activity by place and time",
+      "od": "Select an area to see its main destinations",
+      "trains": "Live train positions from the operating simulation",
       "demand": "Estimated departures per 5 min",
       "coverage": "Walkable station catchments",
       "flow": "Boardings and station activity today"

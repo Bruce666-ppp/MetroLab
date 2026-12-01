@@ -2,6 +2,10 @@
 
 ## 2026-12-01
 
+- Added paid automatic opening fleets, historical train models and compatible formations, spare trains, per-period schedules and adjustable operating plans.
+- Linked verified Hong Kong milestones to city activity and travel. Added official annual population controls, age profiles, purpose-filtered directional OD and historical modal competition.
+- Connected timetables to departures, directional shared blocks, train movements, boarding, transfer, station gate counts and fare collection.
+- Itemised capital and operational accounts and added coverage, fleet and line comparisons to period reports. Added activity, travel direction and in-service train layers and schema 8 migration.
 - Added persistent planning drafts, separate drawing and construction confirmation, local error inspection and section repair.
 - Added local station and track editing, selective demolition and line splitting. Added physical track links and explicit through-running approvals, with archived identities and atomic undo and redo.
 - Added the 1979 opening calendar, historically varying city and travel demand, six wall-time speed settings, scheduled construction and cancellable calendar advances with operating reports.

@@ -116,6 +116,9 @@
     "showPlan": "顯示平面地圖"
   },
   "layer": {
+    "activity": "商業及活動中心",
+    "od": "出行流向",
+    "trains": "在運列車",
     "stationFlow": "車站上客量",
     "unmet": "鐵路服務缺口",
     "standard": "城市地圖",
@@ -966,6 +969,9 @@
     "legend": {
       "population": "每 250 米網格的居民數目",
       "employment": "每 250 米網格的就業崗位",
+      "activity": "各區分時段活動估算",
+      "od": "選取分區以查看主要出行目的地",
+      "trains": "按實際營運模擬顯示列車位置",
       "demand": "每 5 分鐘估算的出發人次",
       "coverage": "車站步行服務範圍",
       "flow": "今日上車人次及車站客流"

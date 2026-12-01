@@ -1,4 +1,4 @@
-import { calendarDate, calendarYear, dateKey } from './calendar.ts'
+import { calendarDate, calendarYear, dateKey, DAY } from './calendar.ts'
 import { hongKong } from './hongKong.ts'
 import { ageShares, census, councils, cpiB, events, external2021, industryShare, priceAnchors, territorialPopulation } from './hkHistoryData.ts'
 import type { GameState } from './types.ts'
@@ -66,6 +66,7 @@ const profiles = new Map<string, HistoricalProfile>()
 const children: Row[] = ageShares.map(([year, child]) => [year, child])
 const seniors: Row[] = ageShares.map(([year, , senior]) => [year, senior])
 const territory2021 = series(territorialPopulation, modernYear)
+let lastProfile: { day: number; start: string | undefined; profile: HistoricalProfile } | undefined
 
 export function historicEvents(clock: Clock) {
   const date = dateKey(calendarDate(clock))
@@ -75,6 +76,8 @@ export function historicEvents(clock: Clock) {
 const development = (year: number, open: number, ramp: number) => Math.max(0, Math.min(1, (year - open) / ramp))
 
 export function historicalProfile(clock: Clock): HistoricalProfile {
+  const day = Math.floor(clock.minute / DAY)
+  if (lastProfile?.day === day && lastProfile.start === clock.calendarStart) return lastProfile.profile
   const date = calendarDate(clock)
   const year = date.getUTCFullYear(), label = dateKey(date)
   const inSars = label >= '2003-03-01' && label < '2003-07-01'
@@ -84,7 +87,10 @@ export function historicalProfile(clock: Clock): HistoricalProfile {
   const eventsSeen = events.reduce((count, event) => count + Number(event.date <= label), 0)
   const key = year + ':' + eventsSeen + ':' + Number(inSars)
   const cached = profiles.get(key)
-  if (cached) return cached
+  if (cached) {
+    lastProfile = { day, start: clock.calendarStart, profile: cached }
+    return cached
+  }
   const territory = series(territorialPopulation, year)
   const child = series(children, year), senior = series(seniors, year)
   const industry = series(industryShare, year)
@@ -142,6 +148,7 @@ export function historicalProfile(clock: Clock): HistoricalProfile {
     eastRoad: label >= '1989-09-21', westRoad: label >= '1997-04-30', expressBoundary }
   if (profiles.size >= 8) profiles.delete(profiles.keys().next().value!)
   profiles.set(key, profile)
+  lastProfile = { day, start: clock.calendarStart, profile }
   return profile
 }
 

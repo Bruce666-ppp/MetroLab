@@ -15,7 +15,8 @@ import type { ConstructionWorks, GameState, Layer, Point, TrackSection } from '.
 
 export const SAVE_KEY = 'metrolab.save'
 export const SETTINGS_KEY = 'metrolab.settings'
-export const layers: Layer[] = ['standard', 'population', 'employment', 'demand', 'coverage', 'stationFlow', 'flow', 'congestion', 'unmet', 'accessibility', 'engineering']
+export const layers: Layer[] = ['standard', 'population', 'employment', 'activity', 'demand', 'od', 'coverage', 'stationFlow',
+  'flow', 'congestion', 'unmet', 'accessibility', 'trains', 'engineering']
 export type Locale = 'en' | 'zh-HK'
 export const graphicsQualities = ['low', 'medium', 'high', 'ultra'] as const
 export type GraphicsQuality = typeof graphicsQualities[number]

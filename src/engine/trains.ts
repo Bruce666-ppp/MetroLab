@@ -63,6 +63,7 @@ function board(game: GameState, train: Train, stationId: string) {
   const queue = game.queues[stationId]
   if (!queue?.length) return
   let seats = train.capacity - trainLoad(train)
+  const peak = !!game.hongKong && isPeak(game)
   const remaining: PassengerGroup[] = []
   for (const group of queue) {
     const leg = group.legs[0]
@@ -85,6 +86,7 @@ function board(game: GameState, train: Train, stationId: string) {
     }
     if (!boarded) continue
     trackStationActivity(game, stationId, 'boarded', boarded)
+    if (peak) trackStationActivity(game, stationId, 'peakBoarded', boarded)
     if (game.hongKong) {
       game.hongKong.waitMinutes = (game.hongKong.waitMinutes ?? 0) + (game.minute - group.readyAt) * boarded
       game.hongKong.boardings = (game.hongKong.boardings ?? 0) + boarded
@@ -92,7 +94,7 @@ function board(game: GameState, train: Train, stationId: string) {
     const stats = lineActivity(game, train.lineId)
     if (stats) {
       stats.boarded += boarded
-      if (isPeak(game)) stats.peak += boarded
+      if (peak) stats.peak += boarded
     }
     const riddenLines = game.hongKong && !group.riddenLines?.includes(train.lineId) ?
       [...(group.riddenLines ?? []), train.lineId] : group.riddenLines

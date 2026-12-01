@@ -74,7 +74,9 @@ export function Indicators({ game, metrics }: { game: GameState; metrics: Return
     { key: 'balance', value: gameMoney(game, metrics.operating, locale), icon: Activity, color: 'balance' },
   ]
   return <section className="indicator-strip" aria-label={t('panel.overview')}>
-    {indicators.map(({ key, value, icon: Icon, color }) => <div className="indicator" key={key}>
+    {indicators.map(({ key, value, icon: Icon, color }) => <div className="indicator" key={key} title={game.hongKong && key === 'coverage' ?
+      t('hk.plannedCoverage') + ' · ' + percent(metrics.plannedCoverage, locale) : game.hongKong && key === 'jobsCoverage' ?
+      t('hk.plannedJobCoverage') + ' · ' + percent(metrics.plannedJobCoverage, locale) : undefined}>
       <span className={'indicator-icon ' + color}><Icon size={19} strokeWidth={1.8} /></span>
       <div>
         <span className="indicator-label">{t(key === 'jobsCoverage' ? 'hk.jobsCoverage' : 'metric.' + key)}</span>

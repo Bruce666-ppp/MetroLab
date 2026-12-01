@@ -4,7 +4,7 @@
 
 - Development branch: `codex/hong-kong-core-simulation`.
 - Starting commit: `12e6073cf19cba6eb138f8ec07acb6318d1b00f7`, the verified GitHub Pages release.
-- Current phase: map layers, interaction and Chromium verification, following the finance checkpoint.
+- Current phase: release checks, save and performance hardening, following the map checkpoint.
 - The release already includes Gregorian dates, a wall-clock scheduler, measured old and new speeds, cancellable calendar advances, geographic catchments, historical population anchors, aggregated OD demand, a routing and passenger engine, and the drafting and track editing workflows. The preceding release passed 60 engine tests and two Chromium suites.
 - The primary open issue is the inaugural fleet. A completed line has no automatic vehicle procurement or service plan, so it can accrue upkeep with an empty fleet and attract no rail trips.
 - Data provenance for the baseline is in [Hong Kong historical data](docs/HONG-KONG-HISTORY.md) and [geographic data](docs/HONG-KONG-DATA.md). Published inputs, derived estimates and gameplay assumptions will remain identified.
@@ -22,6 +22,8 @@
 - Dispatch verification: 13 operations and topology tests passed. They cover scheduled starts and stabling, planned versus operating coverage, actual motion and reversal, fares, shared-block separation, capacity denial, gate counts, actual transfers and passenger conservation. TypeScript passed.
 - Finance checkpoint: actual capital and running ledgers itemise vehicles, tracks, stations, demolition, power, crew and upkeep. Period reports include peak service coverage and fleet, by-line performance, gate counts and one previous comparable period. Track maintenance allocations are reused while the physical network is stable.
 - Finance verification: 33 targeted operations and Hong Kong tests and TypeScript passed. Tests reconcile the categories with cash and verify daily, monthly, quarterly and annual period transitions and saved comparisons.
-- Next work: connect activity, OD and train overlays. Verify construction, dispatch, actual passenger transfers, time advancement, save restoration and map performance in Chromium.
+- Map checkpoint: added activity, OD and train overlays, local historical catchments, station peak counts, estimated service intervals, current train and line information and bilingual controls. The browser smoke suite passed construction, station displays, loop and branch service, turnouts, exchanges, shared rails, edit history and saves.
+- Workspace Chromium verification passed the 18-stop draft and split/through-running acceptance. The 1979 session built two connecting lines, commissioned vehicles, changed and restored operating settings, observed trains and advanced one month. That run recorded 101,652 completed journeys and 23,824 transfers over the month with 20 sampled days. The full year and final performance measurements are next.
+- Next work: shorten repeat calendar samples when the actual plan is unchanged, harden schema validation and verify the full browser suites and large-map performance.
 
 Use [the implementation checklist](IMPLEMENTATION_CHECKLIST.md) to resume from the first unchecked requirement. This log distinguishes prior release results from tests run on this branch.

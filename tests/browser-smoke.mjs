@@ -184,7 +184,7 @@ async function verifyStationNetwork() {
   await detail.getByTestId('station-neighbors').getByRole('button', { name: /Causeway Bay/ }).waitFor()
   await detail.getByTestId('station-neighbors').getByRole('button', { name: /Exhibition Centre/ }).waitFor()
   await detail.getByText('Boardings today', { exact: true }).waitFor()
-  await detail.getByText('Awaiting service', { exact: true }).waitFor()
+  await detail.getByText('Service scheduled', { exact: true }).waitFor()
   assert.equal(await page.locator('[data-testid="committed-track"][data-highlighted="true"]').count(), 2)
   await exact(page, 'Network').click()
   await station('Wan Chai').focus()
@@ -298,16 +298,14 @@ async function verifyTopology() {
   assert.equal(ring.circular, true)
   assert.equal(ring.stops.length, 4)
   assert.equal(ring.track.at(-1).to, ring.stops[0])
-  const buy = () => page.getByRole('button', { name: /Buy a train/ }).click()
-  await buy()
-  await buy()
-  saved = await save(page)
-  assert.deepEqual(saved.trains.map((train) => train.loopDirection), [1, -1])
+  assert.deepEqual(new Set(saved.trains.filter((train) => train.active).map((train) => train.loopDirection)), new Set([1, -1]))
+  await exact(page, '4× speed').click()
+  const fleet = map(page).getByTestId('map-train')
+  await fleet.nth(1).waitFor()
   const positions = await map(page).getByTestId('map-train').evaluateAll((trains) =>
     Object.fromEntries(trains.map((train) => [train.dataset.train, train.getAttribute('transform')])))
-  await exact(page, '4× speed').click()
   await page.waitForFunction((previous) => [...document.querySelectorAll('[data-testid="map-train"]')].filter((train) =>
-    previous[train.dataset.train] && train.getAttribute('transform') !== previous[train.dataset.train]).length === 2, positions)
+    previous[train.dataset.train] && train.getAttribute('transform') !== previous[train.dataset.train]).length >= 2, positions)
   await exact(page, 'Pause').click()
   await page.getByTestId('train-route').getByRole('option', { name: 'Clockwise', exact: true }).waitFor({ state: 'attached' })
   await page.getByTestId('train-route').getByRole('option', { name: 'Counterclockwise', exact: true }).waitFor({ state: 'attached' })
@@ -363,9 +361,7 @@ async function verifyTopology() {
   assert.equal(saved.stations.length, 8)
   const detail = page.getByTestId('branch-detail')
   await detail.waitFor()
-  await page.getByTestId('train-route').selectOption(branch.id)
-  await buy()
-  assert.equal((await save(page)).trains.at(-1).routeId, branch.id)
+  assert.ok(saved.trains.some((train) => train.lineId === main.id && train.routeId === branch.id))
 
   await exact(detail, 'Edit branch').click()
   await exact(page, 'Move turnout').click()
@@ -532,8 +528,9 @@ async function verifyExistingGame() {
   assert.deepEqual(await stations(page).evaluateAll((items) => items.map((item) => item.getAttribute('aria-label'))), ['Central', 'Tsim Sha Tsui'])
   assert.equal(await page.getByTestId('committed-track').count(), 1)
 
-  await page.getByRole('button', { name: /Buy a train/ }).click()
-  await page.getByRole('button', { name: /Buy a train/ }).click()
+  const lineDetail = page.getByTestId('line-detail')
+  assert.ok(Number(await lineDetail.getAttribute('data-fleet')) > 0)
+  assert.ok(Number(await lineDetail.getAttribute('data-interval')) > 0)
   await page.getByLabel('Base fare per line · HKD').fill('3')
   await page.locator('.fare-form').getByRole('button', { name: 'Confirm' }).click()
   await exact(page, 'Suspend service').click()
@@ -611,7 +608,7 @@ async function verifyExistingGame() {
   await clickMap(page, [478, 1000])
   await page.getByTestId('hk-demand-directions').waitFor()
   await page.getByRole('heading', { name: 'Main destinations · estimated' }).waitFor()
-  for (const layer of ['population', 'employment', 'coverage', 'flow']) {
+  for (const layer of ['population', 'employment', 'activity', 'od', 'coverage', 'flow', 'trains']) {
     await page.getByLabel('Map layer').selectOption(layer)
     assert.equal(await page.getByLabel('Map layer').inputValue(), layer)
   }

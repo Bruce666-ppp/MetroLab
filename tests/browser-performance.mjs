@@ -51,20 +51,26 @@ function fixture(count) {
       proposed[id] = position
       return id
     })
-    make({ type: 'saveLine', design: { name, color, stops, circular: false, proposed } })
-    const id = game.lines.at(-1).id
-    for (let train = 0; train < 2; train++) make({ type: 'buyTrain', id })
+    make({ type: 'saveLine', design: { name, color, stops, circular: false, proposed,
+      ...(process.env.METROLAB_PERF_AUTO === '1' ? {} : { initialOperations: 'manual' }) } })
+    if (process.env.METROLAB_PERF_AUTO !== '1') {
+      const id = game.lines.at(-1).id
+      for (let train = 0; train < 2; train++) make({ type: 'buyTrain', id })
+    }
   }
   if (buildTopology) {
     const main = game.lines[0], section = main.track[2]
     make({ type: 'saveBranch', id: main.id, location: { from: section.from, to: section.to, offset: trackLength(section.pieces) * .45 },
       design: { name: main.name, color: main.color, stops: ['branch-stop'], proposed: { 'branch-stop': { x: 905, y: 909 } }, circular: false } })
-    make({ type: 'buyTrain', id: main.id })
+    if (process.env.METROLAB_PERF_AUTO !== '1') make({ type: 'buyTrain', id: main.id })
     make({ type: 'saveLine', design: { name: 'City loop', color: '#4053a6', stops: ['a', 'b', 'c', 'd'], circular: true,
+      ...(process.env.METROLAB_PERF_AUTO === '1' ? {} : { initialOperations: 'manual' }),
       proposed: { a: { x: 570, y: 890 }, b: { x: 790, y: 891 }, c: { x: 905, y: 960 }, d: { x: 719, y: 993 } } } })
     const ring = game.lines.at(-1)
-    make({ type: 'buyTrain', id: ring.id })
-    make({ type: 'buyTrain', id: ring.id })
+    if (process.env.METROLAB_PERF_AUTO !== '1') {
+      make({ type: 'buyTrain', id: ring.id })
+      make({ type: 'buyTrain', id: ring.id })
+    }
   }
   const city = getCity(game.cityId)
   const served = game.stations.length

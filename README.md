@@ -14,7 +14,10 @@ MetroLab is a browser-based railway planning and operations game set on Hong Kon
 2. Choose **Draw line** and click the map to add stations. The map previews the name at the cursor and labels each planning stop. Choose **Track control points** to shape the route or draw a track-only alignment and add stations later. Shift-click adds a station in either mode. Start from an eligible existing terminal to extend its line.
 3. Choose **Finish drawing** or press **Enter** to keep the plan for review. **Esc** leaves the tool and keeps the draft. Click a problem to locate it on the map, use **Modify** to fix the section, or continue drawing from a terminus. **Confirm construction** spends the quoted amount after validation. Over-water stretches use subsea tunnel and approaches. Optional scheduled works open on their game date.
 4. Choose **Build station** for a standalone station or to insert a stop on built track. For a route with fewer than two stops, its details also offer **Add stations to this track**. Near an MTR station, new stops use its official English and Traditional Chinese names. While drawing, move near an existing station to see its services. Click the highlighted station to use it for the new line. In the line editor choose separate track or an existing alignment between stops. Each service keeps its own stop order and train operations.
-5. Buy trains and set the dispatch interval and fare. Run the clock, then use the operating dashboard and passenger-flow map to check service, crowding and the daily balance. Each completed journey earns its fare. The calendar offers cancellable jumps of one month, three months or one year with an operating report.
+5. An eligible completed line buys its opening fleet against the budget. Resume the clock to run the timetable. Open **Operations management** in the line inspector to preview and set vehicles, reserves, first and last departures, service patterns, headways and fares. Blank fields let the automatic planner manage those settings.
+6. In **Analytics**, compare day, month, quarter and year reports. The map offers activity, travel directions, train movements, coverage and passenger-flow views. The calendar offers cancellable jumps of one month, three months or one year with an operating report.
+
+![In-service trains on two connected lines in October 1979](docs/images/hong-kong-dispatch.png)
 
 Select a line and choose **Edit line** to drag stations or diamond control points, change stops, rename a station, or switch a segment to shared track. Review the construction quote and the list of curves under 400 m before saving. Slow curves can be built and carry speed limits. Click a shared track to see its services.
 
@@ -22,7 +25,7 @@ Use **Modify** to select a station or a single track section on the map. Drag co
 
 To build a **loop**, draw at least three stations and click the highlighted first station to close the track. You can also extend an existing line from one terminus back to the other. In the fleet panel, choose a direction when buying a train or use automatic assignment to distribute trains across both directions. Removing a track section opens the loop into a linear route.
 
-To add a **branch**, choose **Draw line**, click existing track and choose **Branch line**. Move the cursor to see the permitted running directions, curve radius and cost before placing stops. A yellow curve requires a speed restriction. A red preview needs a geometry adjustment. Build the branch, then buy a train for its service in the main line's fleet panel. The branch shares the main line's name and color. Use **Edit branch → Move turnout** to choose a new junction on the trunk.
+To add a **branch**, choose **Draw line**, click existing track and choose **Branch line**. Move the cursor to see the permitted running directions, curve radius and cost before placing stops. A yellow curve requires a speed restriction. A red preview needs a geometry adjustment. The branch shares the main line's name and colour, and its service appears in the line's operating plan. Use **Edit branch → Move turnout** to choose a new junction on the trunk.
 
 ![Turnout preview showing the allowed approach, the branch curve and its speed restriction](docs/images/hong-kong-turnout-preview.png)
 
@@ -38,7 +41,7 @@ Built stations have white-centered markers, terminus symbols and a single interc
 
 The map combines official Lands Department terrain, surveyed building footprints and names with OpenStreetMap roads, shoreline and places. It uses 2021 Census population for 105 playable statistical areas and the Planning Department's 2021 employment estimates for nine districts. Grid allocation and travel demand are model estimates. The demand model follows residential, employment, school, retail, health and leisure patterns calibrated against the Transport Department travel survey. [The data guide](docs/HONG-KONG-DATA.md)
 
-The game uses a single LocalStorage slot with timed autosaves and manual save, load and reset in Settings. Schema 7 stores the calendar, reports, independent physical links, split and archived service identities and planning drafts. It migrates earlier Hong Kong and Marlow saves. English and Hong Kong Traditional Chinese switch independently of the game state.
+The game uses a single LocalStorage slot with timed autosaves and manual save, load and reset in Settings. Schema 8 also stores vehicle types, timetables, block occupancy and detailed accounts. It migrates earlier Hong Kong and Marlow saves and preserves player-owned fleets. English and Hong Kong Traditional Chinese switch independently of the game state.
 
 Settings offers Low, Medium, High and Ultra graphics. High is the default. The optional performance monitor shows frame intervals, Canvas commands, map object counts and simulation timing. [Performance measurements and reproduction](docs/PERFORMANCE.md)
 
@@ -57,6 +60,6 @@ Run `npm run test:browser` and `npm run test:workspace` against the preview from
 
 The independent TypeScript engine includes engineering geometry, walk access, passenger routing, trains, finance and save migrations. React and Canvas draw the map, with survey-aligned SVG tracks and station markers. A worker advances the Hong Kong simulation during normal play. [Rebuild the geographic data](docs/HONG-KONG-DATA.md#rebuild-the-published-assets)
 
-The railway uses tangent-connected circular arcs. Hong Kong branches have a 250 m minimum radius and curves below 400 m run at restricted speed. Signal blocks, junction conflicts, vertical track profiles and transition spirals are outside the engineering model. School, retail and clinical capacities come from the activity model. Bus and ferry data are represented through approximate travel alternatives and there is one local save slot per site origin.
+The railway uses tangent-connected circular arcs. Hong Kong branches have a 250 m minimum radius and curves below 400 m run at restricted speed. The timetable uses directional blocks and terminal recovery. Engineering uses a two-dimensional alignment with estimated approach allowances. School, retail and clinical capacities come from the activity model. Bus and ferry travel times and fares are model inputs. The game has one local save slot per site origin.
 
 The application is MIT-licensed. Map datasets and third-party fonts and icons have separate terms. [Game licence](LICENSE) · [Third-party notices](public/third-party-notices.txt) · [Map attribution](public/data/hong-kong/attribution.html)
