@@ -1,8 +1,9 @@
 import { memo, useMemo } from 'react'
 import { hongKong, walkCells } from '../engine/hongKong.ts'
 import { demandDirections, demandSurface } from '../engine/hongKongDemand.ts'
+import { historicalProfile } from '../engine/hkHistory.ts'
 import { coveredCells } from '../engine/network.ts'
-import type { Layer, Point, Station } from '../engine/types.ts'
+import type { GameState, Layer, Point, Station } from '../engine/types.ts'
 import { layerColors } from './BaseMap.tsx'
 import { mapPath } from './HongKongMap.tsx'
 
@@ -11,10 +12,13 @@ const land = mapPath(hongKong.map.land)
 const size = hongKong.map.cellSize
 const zonesById = new Map(hongKong.zones.map((zone, index) => [zone.id, index]))
 
-export const HongKongAnalysis = memo(function HongKongAnalysis({ layer, hour, stations, served, zone, station, preview }: {
-  layer: Layer; hour: number; stations: Station[]; served: Set<string>; zone?: string; station?: Station; preview?: Point
+export const HongKongAnalysis = memo(function HongKongAnalysis({ layer, clock, unmet, stations, served, zone, station, preview }: {
+  layer: Layer; clock: Pick<GameState, 'minute' | 'calendarStart'>; unmet?: Record<string, number>
+  stations: Station[]; served: Set<string>; zone?: string; station?: Station; preview?: Point
 }) {
-  const model = useMemo(() => layer === 'demand' ? demandSurface(hour * 60) : [], [layer, hour])
+  const profile = historicalProfile(clock)
+  const model = useMemo(() => layer === 'demand' ? demandSurface(clock) : layer === 'unmet' ?
+    hongKong.zones.map(({ id }) => (unmet?.[id] ?? 0) / 18) : [], [layer, clock, unmet])
   const coverageLayer = layer === 'coverage' || layer === 'accessibility'
   const shaded = layer === 'population' || layer === 'employment' || coverageLayer
   const covered = useMemo(() => coverageLayer ? coveredCells(layer === 'coverage' ? stations : stations.filter((stop) => served.has(stop.id))) :
@@ -24,7 +28,10 @@ export const HongKongAnalysis = memo(function HongKongAnalysis({ layer, hour, st
     const grid = new Map<string, { value: number; x: number; y: number }>()
     function add(index: number, access: number) {
       const cell = hongKong.cells[index]
-      const background = layer === 'population' ? cell.residents / 2900 : layer === 'employment' ? cell.jobs / 4300 : 0
+      const baseline = hongKong.zones[cell.zone]
+      const current = profile.zones[cell.zone]
+      const background = layer === 'population' ? cell.residents / 2900 * current.residents / Math.max(1, baseline.residents) :
+        layer === 'employment' ? cell.jobs / 4300 * current.jobs / Math.max(1, baseline.jobs) : 0
       const value = Math.max(background, access)
       if (!value) return
       const key = cell.column + ',' + cell.row
@@ -45,10 +52,10 @@ export const HongKongAnalysis = memo(function HongKongAnalysis({ layer, hour, st
       paths.set(opacity, batch)
     }
     return [...paths].map(([opacity, batch]) => ({ opacity, d: batch.join('') }))
-  }, [layer, covered, prospective])
+  }, [layer, covered, prospective, profile])
   const selected = zone && zonesById.get(zone)
   const region = typeof selected === 'number' ? hongKong.zones[selected] : undefined
-  const preferred = layer === 'demand' && region ? demandDirections(region.id, hour * 60).destinations : []
+  const preferred = useMemo(() => layer === 'demand' && region ? demandDirections(region.id, clock).destinations : [], [layer, region, clock])
   const maximum = preferred[0]?.trips ?? 1
   return <g pointerEvents="none" className="hk-analysis" aria-hidden="true">
     {(shadePaths.length > 0 || model.length > 0) && <defs><clipPath id="hk-analysis-land"><path d={land} fillRule="evenodd"/></clipPath></defs>}
@@ -56,7 +63,7 @@ export const HongKongAnalysis = memo(function HongKongAnalysis({ layer, hour, st
       <path key={opacity} d={d} fill={shaded ? layerColors[layer] : layerColors.coverage}
         opacity={opacity} stroke="#faf5e5" strokeWidth=".35"/>)}</g>}
     {model.length > 0 && <g clipPath="url(#hk-analysis-land)">{model.map((value, index) => value >= 1 &&
-      <path key={index} d={areas[index]} fill={layerColors.demand} fillRule="evenodd"
+      <path key={index} d={areas[index]} fill={layerColors[layer]} fillRule="evenodd"
         fillOpacity={Math.min(.69, .12 + value / 1700)} stroke="#b77842" strokeWidth=".75"/>)}</g>}
     {typeof selected === 'number' && <path d={areas[selected]} fill="#23856b" fillRule="evenodd" fillOpacity=".14"
       stroke="#267963" strokeWidth="1.8" vectorEffect="non-scaling-stroke"/>}

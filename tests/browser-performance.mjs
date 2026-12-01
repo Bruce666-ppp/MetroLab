@@ -16,6 +16,7 @@ const executablePath = [process.env.METROLAB_CHROME, 'C:/Program Files/Google/Ch
 assert.ok(executablePath, 'Set METROLAB_CHROME to a Chromium executable.')
 const url = process.env.METROLAB_URL ?? 'http://127.0.0.1:4173/MetroLab/'
 const runFor = Number(process.env.METROLAB_PERF_RUN_SECONDS ?? 70) * 1000
+const speed = Number(process.env.METROLAB_PERF_SPEED ?? 1)
 const requestedCounts = (process.env.METROLAB_PERF_COUNTS ?? '100,300,500').split(',').map(Number)
 const buildTopology = process.env.METROLAB_PERF_TOPOLOGY === '1'
 const viewport = { width: 1440, height: 900 }
@@ -79,6 +80,10 @@ function fixture(count) {
   }
   assert.equal(game.stations.length, count)
   game.minute = 1139.75
+  if (process.env.METROLAB_PERF_LEGACY === '1') {
+    game.version = 6
+    delete game.calendarStart
+  }
   return { game, served }
 }
 
@@ -268,7 +273,7 @@ try {
         const checks = []
         await page.evaluate(() => window.mapBenchmark.resetWorker())
         suite.running = await windowSample(page, client, 'running from daylight to night', async () => {
-          await exact(page, '4× speed').click()
+          await exact(page, speed + '× speed').click()
           await page.getByTestId('station-layer').and(page.locator('[data-night="true"]')).waitFor()
           const until = performance.now() + runFor
           while (performance.now() < until) {

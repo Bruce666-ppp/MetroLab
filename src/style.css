@@ -123,6 +123,8 @@ a { color: inherit; }
   gap: 9px;
   align-items: stretch;
   z-index: 1;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .tools-title { text-align: center; color: #5d7067; font-size: .67rem; letter-spacing: .095em; font-weight: 700; text-transform: uppercase; margin-bottom: 2px; }
 .tool-button {
@@ -580,6 +582,10 @@ kbd { font-family: var(--mono); font-size: .76rem; border-radius: 4px; border: 1
   box-shadow: 0 5px 18px #173a3324;
 }
 .draw-controls.invalid { border-top-color: #c05245; }
+.draw-controls.connection-picker { left: 17px; right: auto; width: min(340px, calc(100% - 38px)); }
+.connection-picker .dialog-actions { justify-content: flex-start; margin-top: 8px; }
+.connection-picker > select { max-width: 100%; }
+.draw-schedule { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: .74rem; }
 .draw-mode-selectors { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; }
 .branch-owner-label { display: flex; align-items: center; gap: 8px; }
 .draw-controls-heading, .draw-title, .draw-line-name, .draw-buttons {
@@ -607,6 +613,7 @@ kbd { font-family: var(--mono); font-size: .76rem; border-radius: 4px; border: 1
 .draw-buttons button:hover:not(:disabled), .draw-control[aria-pressed="true"] { background: #dcefe2; }
 .draw-buttons .draw-finish { background: var(--green); border-color: var(--green); color: #fff; }
 .draw-buttons .draw-finish:hover:not(:disabled) { background: var(--green-dark); }
+.draw-buttons .draw-finish:disabled { opacity: .55; }
 .draw-placement { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; }
 .draw-placement-options { display: inline-flex; gap: 3px; padding: 3px; border: 1px solid #dce5da; border-radius: 6px; background: #eef4eb; }
 .draw-placement-options button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 3px 7px;
@@ -687,6 +694,45 @@ kbd { font-family: var(--mono); font-size: .76rem; border-radius: 4px; border: 1
 .demand-period { border-left: 1px solid #d7e1d6; padding-left: 10px; color: var(--muted); font-size: .75rem; white-space: nowrap; }
 .boot-status { margin: 0; min-height: 100vh; display: grid; place-items: center; font-size: 1.1rem; }
 .layer-caption { display: block; color: #526658; font-size: .64rem; margin: -1px 0 0 4px; }
+.history-stage { border-left: 1px solid #3d5754; padding-left: 8px; color: #d6e5d9; font-size: .71rem; white-space: nowrap; }
+.header-jump { background: #203f3f; border: 1px solid #54716a; color: #f1f6eb; border-radius: 5px; padding: 5px 6px; min-width: 0; font-size: .75rem; }
+.workspace-panel h2 { display: flex; align-items: center; gap: 8px; }
+.workspace-panel .action-button { margin-top: 6px; }
+.workspace-panel p:not(.small-hint) { font-size: .85rem; line-height: 1.5; }
+.draft-issues { display: grid; gap: 6px; margin: 12px 0; }
+.draft-issues h3 { margin: 0 0 2px; }
+.draft-issue { display: flex; align-items: flex-start; gap: 7px; padding: 7px 8px; border: 1px solid #dfc2b6; border-radius: 5px;
+  background: #fff6ef; color: #86423d; text-align: left; }
+.draft-issue:hover { background: #fbe9e1; }
+.draft-issue svg { flex: 0 0 auto; margin-top: 2px; }
+.draft-issue strong, .draft-issue small { display: block; overflow-wrap: anywhere; }
+.draft-issue small { margin-top: 3px; }
+.draft-issue.caution { border-color: #e6d4a4; color: #775719; background: #f8f3e4; }
+.draft-pick-stop { width: auto; border: 0; background: transparent; text-align: left; color: var(--ink); }
+.draft-pick-stop:hover { text-decoration: underline; }
+.draft-sections > div { padding: 7px 0; border-bottom: 1px solid var(--line); }
+.draft-sections .detail-actions { margin-top: 5px; }
+.through-proposal { display: flex; align-items: center; gap: 7px; }
+.through-proposal i { width: 11px; height: 11px; border-radius: 50%; }
+.work-progress { width: 100%; accent-color: var(--green); }
+.construction-progress { margin: 6px 0 10px; color: var(--muted); }
+.report-rows { margin: 9px 0; }
+.report-rows div { display: flex; align-items: start; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.report-rows dd { text-align: right; margin: 0; font-weight: 650; }
+.calendar-timeline ul { padding-left: 17px; font-size: .8rem; line-height: 1.5; }
+.calendar-timeline time { color: var(--green-dark); font-weight: 650; }
+
+@media (max-width: 1060px) {
+  .history-stage { display: none; }
+  .draw-controls-heading { flex-wrap: wrap; }
+}
+
+@media (max-width: 670px) {
+  .header-jump { max-width: 79px; font-size: .68rem; padding: 4px 3px; }
+  .header-time span[data-testid="game-date"] { display: block; font-size: .63rem; white-space: normal; max-width: 9ch; line-height: 1.04; }
+  .header-time span i, .header-day-type { display: none; }
+  .tool-rail { padding-block: 7px; gap: 3px; }
+}
 
 @media (max-width: 780px) {
   .demand-period { display: none; }

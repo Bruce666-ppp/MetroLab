@@ -1,12 +1,14 @@
 import { sectionAt } from './alignment.ts'
 import { HKD } from './economy.ts'
 import { clamp } from './geometry.ts'
+import { priceScale } from './hkHistory.ts'
 import { DWELL, nextStop, trainLoad, waitingAt, stationCapacity } from './network.ts'
 import type { AccessLink } from './network.ts'
 import { lineRoutes } from './services.ts'
 import { buildStationNetwork } from './stations.ts'
 import { trackProfile } from './track.ts'
 import type { Direction, GameState, Leg } from './types.ts'
+import { serviceOpen } from './works.ts'
 
 interface Edge extends Leg {
   minutes: number
@@ -30,6 +32,7 @@ interface Node {
 interface RoutingNetwork {
   outgoing: Map<string, Edge[]>
   transfers: Set<string>
+  fareWeight: number
 }
 
 export interface Journey {
@@ -54,6 +57,7 @@ export function makeRoutingNetwork(game: GameState): RoutingNetwork {
     const fleet = fleetByLine.get(line.id)
     if (!fleet?.length || line.suspended) continue
     for (const route of lineRoutes(line)) {
+      if (!serviceOpen(line, game.minute, route.id)) continue
       const assigned = line.branches?.length ? fleet.filter((train) => train.routeId === route.id) : fleet
       for (const directions of route.circular ? [[1], [-1]] as const : [[1, -1]] as const) {
         const service = route.circular ? assigned.filter((train) => train.direction === directions[0]) : assigned
@@ -84,7 +88,7 @@ export function makeRoutingNetwork(game: GameState): RoutingNetwork {
     }
   }
   const transfers = new Set([...nodes].filter(([, node]) => node.interchange).map(([id]) => id))
-  return { outgoing, transfers }
+  return { outgoing, transfers, fareWeight: 0.52 / (game.hongKong ? priceScale(game) : 1) }
 }
 
 class Frontier {
@@ -150,7 +154,7 @@ export function routesFrom(network: RoutingNetwork, origins: AccessLink[]) {
       if (transfer && !network.transfers.has(node.station)) continue
       const routeChange = sameLine && !sameRoute
       const elapsed = node.elapsed + edge.minutes + (sameRoute ? 0 : edge.wait) + (transfer ? 4 : routeChange ? 2.5 : 0)
-      const cost = node.cost + elapsed - node.elapsed + (sameLine ? 0 : edge.fare * 0.52)
+      const cost = node.cost + elapsed - node.elapsed + (sameLine ? 0 : edge.fare * network.fareWeight)
       if (cost <= 145) {
         add({ station: edge.alight, origin: node.origin, lineId: edge.lineId, routeId: edge.routeId, direction: edge.direction, cost, elapsed,
           arrival: edge, previous: node, walk: node.walk })

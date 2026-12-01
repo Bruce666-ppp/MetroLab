@@ -65,3 +65,23 @@ Settings offers Low, Medium, High and Ultra. These presets control Canvas pixel 
 ## Loop and branch regression
 
 The 500-station repeat used the same viewport and graphics preset with seven lines and 15 trains. The scenario included one branch and one loop. Dragging averaged 59.62 FPS with a mean frame interval of 16.77 ms and a longest interval of 33.3 ms. Rapid zoom averaged 60.00 FPS with a mean interval of 16.67 ms and a longest interval of 19.6 ms. Both camera samples reported zero Canvas surface rebuilds. The six plan and 2.5D switches averaged 54.50 FPS, and the station edit averaged 60.00 FPS.
+
+## Historical simulation and planning tools
+
+The same Chromium 158.0.8127.38, Windows machine, 1440 × 900 viewport and High preset ran the preceding release (`41f4bd6`) and this release. Both fixtures used seven lines, 15 trains, one loop and one branch. Map drag, zoom and station-edit samples were taken with the clock paused. The running sample used old 4× and new 1×, which both target eight game minutes per second.
+
+| Scenario | Previous → current average FPS | Previous → current mean frame interval | Previous → current P95 | Previous → current longest interval |
+| --- | ---: | ---: | ---: | ---: |
+| 100 stations, drag | 54.27 → 49.30 | 18.43 → 20.29 ms | 17.0 → 16.8 ms | 266.7 → 483.4 ms |
+| 100 stations, zoom | 59.99 → 60.00 | 16.67 → 16.67 ms | 17.2 → 17.2 ms | 17.3 → 17.4 ms |
+| 300 stations, drag | 50.00 → 49.43 | 20.00 → 20.23 ms | 16.9 → 16.9 ms | 549.7 → 483.3 ms |
+| 300 stations, zoom | 60.01 → 59.99 | 16.66 → 16.67 ms | 17.0 → 17.2 ms | 17.4 → 17.4 ms |
+| 500 stations, drag | 50.00 → 48.30 | 20.00 → 20.70 ms | 17.0 → 17.0 ms | 549.9 → 516.6 ms |
+| 500 stations, zoom | 60.00 → 59.99 | 16.67 → 16.67 ms | 17.1 → 17.2 ms | 17.5 → 17.4 ms |
+| 500 stations, plan/2.5D switches | 55.86 → 56.36 | 17.90 → 17.74 ms | 17.1 → 17.3 ms | 149.8 → 133.3 ms |
+| 500 stations, station edit | 60.00 → 60.00 | 16.67 → 16.67 ms | 17.0 → 16.8 ms | 17.4 → 17.2 ms |
+| 500 stations, running through dusk | 59.97 → 59.97 | 16.68 → 16.68 ms | 16.9 → 16.9 ms | 33.4 → 33.3 ms |
+
+All drag and zoom samples reused the cached Canvas surfaces. Both versions had a long frame at the beginning of each drag. The 500-station drag had one interval over 25 ms previously and two in this release. The running samples lasted about 31 seconds, with one full-state Worker message per run. The current Worker averaged 14.21 ms of simulation per tick. The page heap after garbage collection began at 70.40 MiB and ended at 73.37 MiB. These are measurements from individual runs on this machine.
+
+For a comparison against the schema 6 bundle, use `METROLAB_PERF_LEGACY=1` and `METROLAB_PERF_SPEED=4`. The current bundle defaults to 1× for the running sample.

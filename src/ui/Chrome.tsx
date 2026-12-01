@@ -1,12 +1,15 @@
 import { useTranslation } from 'react-i18next'
 import { Activity, Banknote, Building2, ChevronRight, CircleHelp, Clock3, Compass, Flag, Globe2,
-  Heart, MapPin, MapPinPlus, Moon, MousePointer2, Pause, Play, Redo2, Route, Settings2, Sun, TrainFront, Undo2, Users } from 'lucide-react'
+  Heart, Link2, MapPin, MapPinPlus, Moon, MousePointer2, Pause, Pencil, Play, Redo2, Route, Settings2, Sun, TrainFront, Trash2, Undo2, Users } from 'lucide-react'
 import { minuteOfDay } from '../engine/city.ts'
+import { calendarDate, calendarDayType, clockSpeeds } from '../engine/calendar.ts'
+import type { AdvanceMonths } from '../engine/calendarAdvance.ts'
+import { historicalProfile } from '../engine/hkHistory.ts'
 import { demandPeriod } from '../engine/hongKongDemand.ts'
 import type { gameMetrics } from '../engine/analytics.ts'
 import type { SaveSlot, Locale } from '../engine/save.ts'
 import type { GameState, Line, Mode, Speed } from '../engine/types.ts'
-import { dayLabel, gameMoney, lineCode, lineLabel, number, percent, timeLabel, weekdayLabel } from './format.ts'
+import { dateLabel, gameMoney, lineCode, lineLabel, number, percent, timeLabel } from './format.ts'
 import { StationGlyph } from './StationGlyph.tsx'
 import type { Tool } from './interaction.ts'
 
@@ -20,13 +23,15 @@ export function LanguageSwitch({ language, change }: { language: Locale; change:
   </div>
 }
 
-export function Header({ game, playing, language, change, menu, settings, help }: {
+export function Header({ game, playing, language, change, menu, settings, help, advance, canAdvance }: {
   game: GameState; playing: boolean; language: Locale; change: (language: Locale) => void
   menu: () => void; settings: () => void; help: () => void
+  advance: (months: AdvanceMonths) => void; canAdvance: boolean
 }) {
   const { t } = useTranslation()
   const hour = minuteOfDay(game.minute) / 60
   const daylight = hour >= 6 && hour < 20
+  const dayType = calendarDayType(game, Boolean(game.hongKong))
   return <header className="app-header">
     <button type="button" className="brand" onClick={menu} title={t('app.openMenu')} aria-label={t('app.openMenu')}>
       <img src={import.meta.env.BASE_URL + 'mark.svg'} alt="" width="37" height="37" />
@@ -36,13 +41,20 @@ export function Header({ game, playing, language, change, menu, settings, help }
       <MapPin size={17} />
       <strong>{t(game.hongKong ? 'hk.city' : 'app.city')}</strong>
       <span className="mode-label">{playing ? t('app.' + game.mode) : t(game.hongKong ? 'hk.cityOverview' : 'app.example')}</span>
+      {game.hongKong && <span className="history-stage" title={t('calendar.modernMap')}>{t('calendar.stage.' + historicalProfile(game).stage)}</span>}
     </div>
     <div className="header-actions">
-      <div className="header-time" title={t(game.hongKong ? 'hk.period.' + demandPeriod(game.minute) : 'map.' + (daylight ? 'daylight' : 'night'))}>
+      <div className="header-time" title={t('map.' + (daylight ? 'daylight' : 'night'))}>
         {daylight ? <Sun size={17} /> : <Moon size={17} />}
-        <span>{dayLabel(game.minute, t)}<i />{weekdayLabel(game.minute, t)}</span>
-        <time data-testid="game-clock">{timeLabel(game.minute)}</time>
+        <span data-testid="game-date">{dateLabel(game, language)}<i /><b className="header-day-type">{t('calendar.' + dayType)}</b></span>
+        <time data-testid="game-clock" dateTime={calendarDate(game).toISOString()}>{timeLabel(game.minute)}</time>
       </div>
+      {playing && game.hongKong && <select className="header-jump" data-testid="calendar-advance" aria-label={t('calendar.quickAdvance')} value=""
+        disabled={!canAdvance} onChange={(event) => advance(Number(event.target.value) as AdvanceMonths)}>
+        <option value="" disabled>{t('calendar.quickAdvance')}</option>
+        <option value={1}>{t('calendar.plusMonth')}</option><option value={3}>{t('calendar.plusQuarter')}</option>
+        <option value={12}>{t('calendar.plusYear')}</option>
+      </select>}
       <LanguageSwitch language={language} change={change} />
       <button type="button" className="header-icon" title={t('app.help')} aria-label={t('app.help')} onClick={help}><CircleHelp size={20} /></button>
       <button type="button" className="header-icon" title={t('app.settings')} aria-label={t('app.settings')} onClick={settings}><Settings2 size={20} /></button>
@@ -55,7 +67,7 @@ export function Indicators({ game, metrics }: { game: GameState; metrics: Return
   const locale = i18n.resolvedLanguage ?? 'en'
   const indicators = [
     { key: 'budget', value: game.mode === 'sandbox' ? t('common.infinity') : gameMoney(game, game.funds, locale), icon: Banknote, color: 'money' },
-    { key: 'population', value: number(metrics.population, locale), icon: Users, color: 'people' },
+    { key: 'population', value: number(metrics.population, locale, 0), icon: Users, color: 'people' },
     { key: 'coverage', value: percent(metrics.coverage, locale), icon: Compass, color: 'reach' },
     { key: 'ridership', value: number(metrics.ridership, locale), icon: TrainFront, color: 'trips' },
     { key: game.hongKong ? 'jobsCoverage' : 'satisfaction', value: percent(game.hongKong ? metrics.jobCoverage : metrics.satisfaction, locale), icon: Heart, color: 'satisfaction' },
@@ -81,6 +93,9 @@ export function Tools({ tool, playing, select, undo, redo, canUndo, canRedo, can
     { key: 'select' as const, icon: MousePointer2, shortcut: 'V' },
     { key: 'station' as const, icon: MapPinPlus, shortcut: 'S' },
     { key: 'line' as const, icon: Route, shortcut: 'L' },
+    { key: 'modify' as const, icon: Pencil, shortcut: 'M' },
+    { key: 'demolish' as const, icon: Trash2, shortcut: 'D' },
+    { key: 'connect' as const, icon: Link2, shortcut: 'T' },
   ]
   return <nav className="tool-rail" aria-label={t('tool.heading')}>
     <span className="tools-title">{t('tool.heading')}</span>
@@ -120,7 +135,6 @@ export function Footer({ playing, speed, setSpeed, game, selectLine }: {
   playing: boolean; speed: Speed; setSpeed: (speed: Speed) => void; game: GameState; selectLine: (id: string) => void
 }) {
   const { t } = useTranslation()
-  const speeds = [1, 2, 4] as const
   return <footer className="app-footer">
     <div className="footer-clock">
       {playing ? <>
@@ -129,11 +143,11 @@ export function Footer({ playing, speed, setSpeed, game, selectLine }: {
             title={t(speed ? 'clock.pause' : 'clock.resume')} className="toggle-speed">
             {speed ? <Pause size={17} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
           </button>
-          {speeds.map((rate) => <button key={rate} type="button" onClick={() => setSpeed(rate)}
+          {clockSpeeds.map((rate) => <button key={rate} type="button" onClick={() => setSpeed(rate)}
             aria-label={t('clock.speed', { speed: rate })} aria-pressed={rate === speed}>{rate}×</button>)}
         </div>
           <span className="clock-status"><span className={speed ? 'active-dot' : 'paused-dot'} />{t(speed ? 'clock.running' : 'clock.paused')}</span>
-          {game.hongKong && <span className="demand-period">{t('hk.period.' + demandPeriod(game.minute))}</span>}
+          {game.hongKong && <span className="demand-period">{t('hk.period.' + demandPeriod(game))}</span>}
       </> : <span className="clock-status"><Clock3 size={16}/>{t(game.hongKong ? 'hk.cityOverview' : 'clock.example')}</span>}
     </div>
     <div className="footer-lines" aria-label={t('panel.lines')}>

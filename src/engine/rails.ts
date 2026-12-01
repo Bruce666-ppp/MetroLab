@@ -42,6 +42,7 @@ export function synchronizeRails(game: GameState) {
     for (const rail of section.rails) inUse.add(rail.id)
     return resolveRails(infrastructure, section.rails, section.from, section.to) ?? section
   }
+  for (const [id, section] of Object.entries(game.connections ?? {})) game.connections![id] = synchronize(section)
   for (const line of game.lines) {
     line.track = line.track.map(synchronize)
     if (line.branches) line.branches = line.branches.map((branch) => ({ ...branch, track: branch.track.map(synchronize) }))

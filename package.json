@@ -13,6 +13,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test:browser": "node tests/browser-smoke.mjs",
+    "test:workspace": "node tests/browser-workspace.mjs",
     "test:performance": "node tests/browser-performance.mjs"
   },
   "dependencies": {

@@ -1,13 +1,15 @@
 import { alignThrough, alignTrack, allTrack, headAnchor, legacyRestricted, openEndOf, sectionKey, tailAnchor, trackHits } from './alignment.ts'
 import { getCity } from './city.ts'
 import { canAfford, HKD, interchangePrice, measurePieces, trackMethods, trackUpkeepMinute } from './economy.ts'
+import { engineerAlignment } from './engineeringSurvey.ts'
+import { priceScale } from './hkHistory.ts'
 import type { EngineeringError } from './economy.ts'
 import { distance } from './geometry.ts'
 import { hongKongName, hongKongSiteSurface } from './hongKong.ts'
 import { pieceIntersections, simpleLoop } from './loops.ts'
-import { DWELL, pairsOf, stationPreview, stationSiteError, TRAIN_SPEED } from './network.ts'
+import { DWELL, pairsOf, stationGap, stationPreview, stationSiteError, TRAIN_SPEED } from './network.ts'
 import type { StationSiteError } from './network.ts'
-import { lineRailPath, railNodeAt, railUsers, reconnectBranch, resolveRails } from './rails.ts'
+import { lineRailPath, railNodeAt, railNodes, railUsers, reconnectBranch, resolveRails } from './rails.ts'
 import { lineStationIds } from './services.ts'
 import { curveSpeedKmh, ENGINEERING, mainTrack, pieceLength, pieceTangent, radiusStatus, reverseRailPath,
   splitTrack, tangentsAgree, trackCurves, trackFrame, trackLength, trackProfile } from './track.ts'
@@ -17,6 +19,16 @@ export type PlanningError = StationSiteError | 'tooClose' | 'invalidStops' | 'ne
   'invalidColor' | 'curve' | 'controlPoint' | 'noTrack' | 'differentTrack' | 'funds' | 'invalidMethod' | 'openLoop' | 'waterAlignmentEnd' |
   'invalidReuse' | 'railJunction' | 'loopShape' | 'loopExtension' | 'loopNoBranch' | 'branchedNoLoop' | 'branchCycle' |
   'turnoutGeometry' | 'turnoutMissing' | 'branchAttachment' | EngineeringError
+
+export interface PlanningIssue {
+  error: PlanningError
+  point: Point
+  station?: string
+  from?: string
+  to?: string
+  distance?: number
+  radius?: number
+}
 
 export const maxNameLength = 36
 export const colorPattern = /^#[a-f\d]{6}$/i
@@ -129,10 +141,10 @@ export function planStationMoves(game: GameState, moves: Record<string, Point>) 
     const shaped = alignThrough(points, pieceTangent(start), pieceTangent(end, true))
     if (shaped.invalid) return { cost, error: 'curve' as PlanningError }
     const method = section.method ?? start.method ?? 'underground'
-    const pieces = shaped.pieces.map((piece) => ({ ...piece, method }))
-    const measure = measurePieces(city, pieces, method)
+    const pieces = engineerAlignment(shaped.pieces, method)
+    const measure = measurePieces(city, pieces, method, game)
     if (measure.error) return { cost, error: measure.error }
-    const addition = Math.max(0, measure.price - measurePieces(city, section.pieces, section.method).price)
+    const addition = Math.max(0, measure.price - measurePieces(city, section.pieces, section.method, game).price)
     cost += addition
     trackMoveCosts.set(id, addition)
     infrastructure[id] = { ...section, pieces, method, builtCost: measure.price }
@@ -170,7 +182,10 @@ export function quoteLine(game: GameState, design: LineDesign, existing?: Line) 
   const replacedMoveCost = move?.trackMoveCosts ? [...move.trackMoveCosts].reduce((sum, [id, amount]) =>
     previewed.has(id) || keptByOtherServices && keptByOtherServices.has(id) ? sum : sum + amount, 0) : 0
   const stationMoveCost = move?.game ? move.cost - replacedMoveCost : 0
-  const cost = quote.cost + stationMoveCost
+  const demolition = existing ? retiredRailCost(game,
+    allTrack(existing).filter((section) => existing.branches?.some((branch) => branch.track.includes(section)) !== true),
+    quote.rows.map(({ section }) => section), existing.id) : 0
+  const cost = quote.cost + stationMoveCost + demolition
   const error = move?.error ?? quote.error ?? (canAfford(game, cost) ? undefined : 'funds' as const)
   const movedCurves = move?.changed && network.infrastructure && keptByOtherServices ? [...move.changed].filter((id) =>
     !previewed.has(id) && keptByOtherServices.has(id)).flatMap((id) => {
@@ -178,14 +193,27 @@ export function quoteLine(game: GameState, design: LineDesign, existing?: Line) 
     return trackCurves(section.pieces).filter(({ radius }) => radius < ENGINEERING.restrictedRadius)
       .map((curve) => ({ ...curve, from: section.from, to: section.to }))
   }) : []
-  return { ...quote, cost, stationMoveCost, error, remaining: game.funds - cost,
+  return { ...quote, cost, stationMoveCost, demolition, error, remaining: game.funds - cost,
     restrictions: [...quote.restrictions, ...movedCurves], relocation: move?.game ? move : undefined }
 }
 
 export type LineQuote = ReturnType<typeof quoteAlignment> & {
   stationMoveCost: number
+  demolition: number
   relocation?: ReturnType<typeof planStationMoves>
   turnout?: { point: Point; tangent: Point; direction: Direction; node: string; curvature: number; location: TurnoutLocation }
+}
+
+/** Clear only track that no remaining service or standalone link retains. */
+export function retiredRailCost(game: GameState, before: TrackSection[], after: TrackSection[], owner: string) {
+  if (!game.hongKong || !game.infrastructure) return 0
+  const retained = new Set([...after, ...Object.values(game.connections ?? {})].flatMap((section) =>
+    section.rails?.map(({ id }) => id) ?? []))
+  const owners = surveyRailUsers(game.lines)
+  const retired = new Set(before.flatMap((section) => section.rails?.map(({ id }) => id) ?? []))
+  return Math.round([...retired].reduce((total, id) => total +
+    (!retained.has(id) && !owners.get(id)?.some((line) => line.id !== owner) ?
+      (game.infrastructure![id]?.builtCost ?? 0) * .08 : 0), 0))
 }
 
 const stationsById = new WeakMap<Station[], Map<string, Station>>()
@@ -217,7 +245,11 @@ function quoteAlignment(game: GameState, design: LineDesign, existing?: Line, st
   if (start) positions.set(branchStart, start.point)
   if (guide) positions.set(guide.id, guide.point)
   let error: PlanningError | undefined
-  const invalid = (reason: PlanningError) => { error ??= reason }
+  const issues: PlanningIssue[] = []
+  const invalid = (reason: PlanningError, where?: Omit<PlanningIssue, 'error'>) => {
+    error ??= reason
+    if (where) issues.push({ ...where, error: reason })
+  }
   const seen = new Set<string>()
   for (const stop of design.stops) {
     if (seen.has(stop)) invalid('invalidStops')
@@ -235,7 +267,12 @@ function quoteAlignment(game: GameState, design: LineDesign, existing?: Line, st
     const siteError = city.hongKong && stationSiteError(city, proposed)
     const station = siteError || newStation(city, { ...game, stations: game.stations.concat(newStations) }, point, stop,
       game.nextId + newStations.length, design.stationMethods?.[stop] ?? design.method)
-    if (typeof station === 'string') invalid(station)
+    if (typeof station === 'string') {
+      const nearby = station === 'tooClose' ? [...game.stations.map((entry) => entry.position),
+        ...[...positions].filter(([id]) => id !== stop && !id.startsWith('@')).map(([, position]) => position)]
+        .reduce((best, other) => Math.min(best, distance(point, other)), Infinity) : Infinity
+      invalid(station, { point, station: stop, distance: Number.isFinite(nearby) && nearby < stationGap(city) ? nearby : undefined })
+    }
     else {
       if (design.stationNames?.[stop] && city.hongKong) {
         const names = design.stationNames[stop]
@@ -279,15 +316,20 @@ function quoteAlignment(game: GameState, design: LineDesign, existing?: Line, st
       const point = positions.get(anchor)
       if (!point) continue
       const surface = hongKongSiteSurface(point)
-      if (surface === 'water') invalid('waterAlignmentEnd')
-      if (surface === 'outside') invalid('outsideArea')
+      if (surface === 'water') invalid('waterAlignmentEnd', { point, station: anchor })
+      if (surface === 'outside') invalid('outsideArea', { point, station: anchor })
     }
   }
   const controls = pairsOf(route, design.circular).flatMap(([from, to]) =>
     handles[sectionKey(from, to)] ?? handles[sectionKey(to, from)] ?? [])
-  const goodControls = controls.every((point) => Number.isFinite(point.x) && Number.isFinite(point.y) &&
-    point.x >= 0 && point.x <= city.width && point.y >= 0 && point.y <= city.height)
-  if (!goodControls) invalid('controlPoint')
+  const pointAllowed = (point: Point) => Number.isFinite(point.x) && Number.isFinite(point.y) &&
+    point.x >= 0 && point.x <= city.width && point.y >= 0 && point.y <= city.height
+  const goodControls = controls.every(pointAllowed)
+  if (!goodControls) for (const [from, to] of pairsOf(route, design.circular)) {
+    const bad = (handles[sectionKey(from, to)] ?? handles[sectionKey(to, from)] ?? []).find((point) => !pointAllowed(point))
+    const point = positions.get(from)
+    if (bad && point) invalid('controlPoint', { from, to, point })
+  }
   const prior = existing && { ...existing, track: mainTrack(existing) }
   const fixed = new Map<string, TrackSection | undefined>()
   const explicitReuse = new Set<string>()
@@ -314,7 +356,19 @@ function quoteAlignment(game: GameState, design: LineDesign, existing?: Line, st
   const canAlign = goodControls && route.every((stop) => positions.has(stop) &&
     Number.isFinite(positions.get(stop)!.x) && Number.isFinite(positions.get(stop)!.y))
   const alignment = { ...design, stops: route, controls: handles }
-  let rows = canAlign ? alignTrack(positions, alignment, prior, fixed, start?.tangent) : []
+  const junctions = new Set(existing?.branches?.map((branch) => branch.junction) ?? [])
+  const protectedJunctions = (old: TrackSection) => {
+    if (!junctions.size || !game.infrastructure || !old.rails?.length) return []
+    const nodes = railNodes(game.infrastructure, old.rails)
+    let offset = 0
+    return old.rails.slice(0, -1).flatMap((rail, i) => {
+      offset += trackLength(game.infrastructure![rail.id].pieces)
+      const id = nodes[i + 1]
+      const frame = junctions.has(id) && trackFrame(old.pieces, offset)
+      return frame ? [{ id, point: frame.point, tangent: frame.tangent, offset }] : []
+    })
+  }
+  let rows = canAlign ? alignTrack(positions, alignment, prior, fixed, start?.tangent, protectedJunctions) : []
   if (city.hongKong && design.circular && existing && !existing.circular && !error &&
       rows.length >= 3 && !simpleLoop(rows.map(({ section }) => section))) {
     // Keep the approaches if they already support closure. Otherwise shape only the
@@ -330,7 +384,9 @@ function quoteAlignment(game: GameState, design: LineDesign, existing?: Line, st
     if (simpleLoop(joined.map(({ section }) => section))) rows = joined
   }
   let reusedLength = 0
-  const infrastructure = { underground: 0, elevated: 0, atGrade: 0, terrain: 0, water: 0, track: 0 }
+  const infrastructure = { underground: 0, elevated: 0, atGrade: 0, terrain: 0, water: 0, track: 0,
+    deep: 0, mountain: 0, portal: 0, turnout: 0 }
+  let marineLength = 0
   for (const row of rows) {
     const section = row.section
     const key = sectionKey(section.from, section.to)
@@ -339,10 +395,12 @@ function quoteAlignment(game: GameState, design: LineDesign, existing?: Line, st
     const previous = prior?.track.find((entry) => (entry.from === section.from && entry.to === section.to) ||
       (entry.to === section.from && entry.from === section.to))
     const method = nextMethod ?? section.method ?? previous?.method ?? design.method ?? 'underground'
-    if (!trackMethods.includes(method)) { invalid('invalidMethod'); continue }
+    const location = { from: section.from, to: section.to, point: positions.get(section.from)! }
+    if (!trackMethods.includes(method)) { invalid('invalidMethod', location); continue }
     if (city.hongKong && (row.added || nextMethod && nextMethod !== section.method)) {
       row.added = true
-      const pieces = section.pieces.map((piece) => ({ ...piece, method }))
+      row.pins ??= protectedJunctions(section)
+      const pieces = engineerAlignment(section.pieces, method)
       row.section = { ...section, method, pieces, rails: undefined }
     }
     if (!row.added) {
@@ -350,21 +408,28 @@ function quoteAlignment(game: GameState, design: LineDesign, existing?: Line, st
       const shared = references.filter((rail) => (users ??= surveyRailUsers(game.lines)).get(rail.id)?.some((line) => line.id !== existing?.id))
       row.reused = explicitReuse.has(key) || shared.length > 0
       reusedLength += shared.reduce((length, rail) => length + trackLength(game.infrastructure![rail.id].pieces), 0)
+      if (city.hongKong) marineLength += measurePieces(city, row.section.pieces, method).marineLength
       continue
     }
-    const measure = measurePieces(city, row.section.pieces, method)
-    if (measure.error) invalid(measure.error)
+    const measure = measurePieces(city, row.section.pieces, method, game)
+    if (measure.error) invalid(measure.error, location)
     for (const method of trackMethods) infrastructure[method] += measure.methods[method]
     infrastructure.terrain += measure.terrain
     infrastructure.water += measure.waterPremium
     infrastructure.track += measure.price
+    infrastructure.deep += measure.deep
+    infrastructure.mountain += measure.mountain
+    infrastructure.portal += measure.portal
+    marineLength += measure.marineLength
     if (city.hongKong) row.section = { ...row.section, builtCost: measure.price }
   }
   for (const [index, row] of rows.entries()) {
     const following = rows[index + 1] ?? (design.circular ? rows[0] : undefined)
-    if (row.junction && following && [row, following].some(({ section }) => explicitReuse.has(sectionKey(section.from, section.to)))) invalid('railJunction')
-    if (explicitReuse.has(sectionKey(row.section.from, row.section.to)) && row.radius === 0) invalid('railJunction')
-    if (row.added && radiusStatus(row.radius, !!city.hongKong) === 'invalid') invalid('curve')
+    const { from, to } = row.section
+    const location = { from, to, point: positions.get(from)!, radius: row.radius ?? undefined }
+    if (row.junction && following && [row, following].some(({ section }) => explicitReuse.has(sectionKey(section.from, section.to)))) invalid('railJunction', location)
+    if (explicitReuse.has(sectionKey(from, to)) && row.radius === 0) invalid('railJunction', location)
+    if (row.added && radiusStatus(row.radius, !!city.hongKong) === 'invalid') invalid('curve', location)
   }
   if (city.hongKong && design.circular && (!existing?.circular || rows.some((row) => row.added)) &&
     rows.length && !simpleLoop(rows.map(({ section }) => section))) invalid('loopShape')
@@ -385,11 +450,12 @@ function quoteAlignment(game: GameState, design: LineDesign, existing?: Line, st
     total + trackProfile(row.section, TRAIN_SPEED, 1).duration + DWELL, 0)
   const serviceLength = rows.reduce((total, row) => openEndOf(row.section) ? total : total + trackLength(row.section.pieces), 0)
   const newUpkeep = rows.reduce((total, row) => row.added ? total + trackUpkeepMinute(row.section) : total, 0)
-  const operatingHourly = Math.round(60 * (newUpkeep + (travel ? HKD.crewMinute + serviceLength / 100 / travel * HKD.travelCostKm : 0) +
+  const operatingHourly = Math.round(priceScale(game) * 60 * (newUpkeep + (travel ? HKD.crewMinute + serviceLength / 100 / travel * HKD.travelCostKm : 0) +
     newStations.length * (travel ? HKD.stationMinute : HKD.idleStationMinute) + (travel ? interchanges.length * 36 : 0)))
   const restrictions = rows.flatMap(({ section }) => trackCurves(section.pieces).filter(({ radius }) => radius < ENGINEERING.restrictedRadius)
     .map((curve) => ({ ...curve, from: section.from, to: section.to })))
-  return { rows, newStations, interchanges, cost, infrastructure, stationsCost, interchangeCost, reusedLength, operatingHourly, restrictions, remaining: game.funds - cost,
+  return { rows, newStations, interchanges, cost, infrastructure, stationsCost, interchangeCost, reusedLength, operatingHourly, restrictions, marineLength, issues,
+    remaining: game.funds - cost,
     radius, totalRadius: allRadii.length ? Math.min(...allRadii) : null,
     length, limit: Math.min(ENGINEERING.designSpeedKmh, ...curvedSpeeds, ...methodSpeeds), travel,
     legacy: Boolean(existing && legacyRestricted(existing, !!city.hongKong) && rows.some((row) => row.section.legacy)), error }
@@ -413,9 +479,9 @@ export function branchLocation(game: GameState, line: Line, junction: string): T
 export function quoteBranch(game: GameState, line: Line | undefined, design: LineDesign, location?: TurnoutLocation,
   branchId?: string, guide?: { id: string; point: Point }): LineQuote {
   const empty = (error: PlanningError): LineQuote => ({
-    rows: [], newStations: [], interchanges: [], cost: 0, stationsCost: 0, stationMoveCost: 0, interchangeCost: 0, length: 0,
-    infrastructure: { underground: 0, elevated: 0, atGrade: 0, terrain: 0, water: 0, track: 0 },
-    reusedLength: 0, operatingHourly: 0, restrictions: [], remaining: game.funds, radius: null, totalRadius: null,
+    rows: [], newStations: [], interchanges: [], cost: 0, stationsCost: 0, stationMoveCost: 0, interchangeCost: 0, length: 0, demolition: 0, issues: [],
+    infrastructure: { underground: 0, elevated: 0, atGrade: 0, terrain: 0, water: 0, track: 0, deep: 0, mountain: 0, portal: 0, turnout: 0 },
+    reusedLength: 0, operatingHourly: 0, restrictions: [], marineLength: 0, remaining: game.funds, radius: null, totalRadius: null,
     limit: ENGINEERING.designSpeedKmh, travel: 0, legacy: false, error,
   })
   if (!line || !location || !game.hongKong || !game.infrastructure) return empty(line?.circular ? 'loopNoBranch' : 'turnoutMissing')
@@ -462,7 +528,11 @@ export function quoteBranch(game: GameState, line: Line | undefined, design: Lin
     stops: [branchStart, ...(old?.stops ?? [])], track: old?.track.map((part, i) => i ? part : { ...part, from: branchStart }) ?? [] }
   const quote = quoteAlignment(network, { ...design, stops, color: owner.color, circular: false, alignmentEnds: {} }, prior, turnout, guide)
   const movingCost = move?.cost ?? 0
-  const cost = quote.cost + movingCost
+  const turnoutCost = old && old.junction === node ? 0 : Math.round(HKD.engineering.turnout * priceScale(game))
+  const demolition = old ? retiredRailCost(game, old.track,
+    [...owner.track, ...Object.values(owner.openEnds ?? {}), ...(owner.branches?.filter((branch) => branch.id !== old.id).flatMap((branch) => branch.track) ?? []),
+      ...quote.rows.map(({ section }) => section)], owner.id) : 0
+  const cost = quote.cost + movingCost + turnoutCost + demolition
   const occupied = new Set(line.stops.concat(line.branches?.filter((branch) => branch.id !== branchId)
     .flatMap((branch) => branch.stops) ?? []))
   const first = quote.rows[0]?.section
@@ -481,6 +551,7 @@ export function quoteBranch(game: GameState, line: Line | undefined, design: Lin
   const error = design.circular || design.stops.some((id) => occupied.has(id)) ? 'branchCycle' :
     quote.error && quote.error !== 'curve' ? quote.error :
       invalid || quote.error === 'curve' ? 'turnoutGeometry' : !canAfford(game, cost) ? 'funds' : undefined
-  return { ...quote, cost, turnout, error, radius: quote.totalRadius, stationMoveCost: movingCost, remaining: game.funds - cost,
+  return { ...quote, infrastructure: { ...quote.infrastructure, turnout: turnoutCost }, cost, turnout, error, demolition,
+    radius: quote.totalRadius, stationMoveCost: movingCost, remaining: game.funds - cost,
     relocation: move?.game ? move : undefined }
 }

@@ -1,21 +1,29 @@
-import { isWeekend, minuteOfDay } from './city.ts'
+import { calendarDayType, LEGACY_EPOCH } from './calendar.ts'
+import { minuteOfDay } from './city.ts'
 import { post } from './economy.ts'
 import { distance } from './geometry.ts'
 import { ferryAccess, hongKong } from './hongKong.ts'
+import { gateways, historicalProfile } from './hkHistory.ts'
+import type { HistoricalProfile } from './hkHistory.ts'
 import type { DistrictAccess } from './network.ts'
 import { makeRoutingNetwork, routesFrom } from './routing.ts'
 import type { Journey } from './routing.ts'
-import type { GameState, PassengerGroup } from './types.ts'
+import { alternateModes } from './types.ts'
+import type { AlternativeMode, GameState, PassengerGroup } from './types.ts'
 
 // TD TCS 2022, table 3.4. Trips with both endpoints in the scenario's two subregions.
 export const TCS_WEEKDAY = [1_909_000, 2_393_000, 1_970_000] as const
 const INTERVAL = 5
 const MINUTES_PER_HOUR = 60
 const MODE_VALUE = 0.52
-const choices = ['walk', 'bus', 'ferry'] as const
-type Mode = typeof choices[number]
-const zones = hongKong.zones
+const choices = alternateModes
+const zones = [...hongKong.zones.map((zone) => ({ ...zone, gateway: undefined })),
+  ...gateways.map((gateway) => ({ ...hongKong.zones.find((zone) => zone.id === gateway.proxy)!,
+    id: '@' + gateway.id, gateway }))]
 const count = zones.length
+const localCount = hongKong.zones.length
+type DemandClock = Pick<GameState, 'minute' | 'calendarStart'>
+const asClock = (clock: number | DemandClock): DemandClock => typeof clock === 'number' ? { minute: clock, calendarStart: LEGACY_EPOCH } : clock
 
 const hourly = (base: number, peaks: Record<number, number>) => {
   const weights = Array.from({ length: 24 }, (_, h) => (h < 5 || h > 22 ? base * .14 : base) + (peaks[h] ?? 0))
@@ -23,7 +31,7 @@ const hourly = (base: number, peaks: Record<number, number>) => {
   return weights.map((rate) => rate / total)
 }
 
-const purposes = [
+const templates = [
   { share: .50, weekend: .31, field: 'jobs', profile: 1,
     out: hourly(.30, { 6: 2.2, 7: 8.2, 8: 13.0, 9: 4.8, 10: 1.0, 12: .9 }),
     back: hourly(.28, { 15: 1.1, 16: 1.9, 17: 6.8, 18: 13.3, 19: 5.9, 20: 2.8, 21: 1 }) },
@@ -40,70 +48,136 @@ const purposes = [
     out: hourly(.22, { 9: .9, 10: 2, 11: 2.1, 12: 2, 13: 2.1, 14: 3, 15: 3, 16: 3.2, 17: 3.6, 18: 4.4, 19: 3.1, 20: 1.7 }),
     back: hourly(.22, { 11: 1.1, 12: 1.6, 13: 2.1, 14: 2, 15: 2.4, 16: 2.8, 17: 3.4, 18: 4.1, 19: 4.3, 20: 4.3, 21: 4.2, 22: 2 }) },
 ] as const
+const purposes = [
+  { ...templates[0], share: .39, id: 'work' },
+  { ...templates[1], share: .12, id: 'school' },
+  { ...templates[2], share: .19, id: 'shopping' },
+  { ...templates[3], share: .04, id: 'health' },
+  { ...templates[4], share: .09, id: 'leisure' },
+  { ...templates[4], share: .06, id: 'visiting', field: 'residents', profile: 0 },
+  { ...templates[4], share: .025, id: 'tourism', field: 'visitors', weekend: 1.5 },
+  { ...templates[0], share: .045, id: 'business', weekend: .21,
+    out: hourly(.22, { 9: 1, 10: 2, 11: 3, 12: 1, 14: 3, 15: 2, 16: 2 }),
+    back: hourly(.22, { 11: 1, 12: 2, 13: 1, 15: 2, 16: 3, 17: 2, 18: 1 }) },
+  { ...templates[2], share: .04, id: 'crossDistrict', weekend: 1.08 },
+] as const
 const weekendOut = hourly(.23, { 8: .5, 9: 1.8, 10: 2.8, 11: 3.7, 12: 4.4, 13: 3.9, 14: 4, 15: 4, 16: 3.4, 17: 3.1, 18: 2.9, 19: 2 })
 const weekendBack = hourly(.23, { 11: .6, 12: 1.2, 13: 2.2, 14: 3.2, 15: 3.6, 16: 4.2, 17: 5, 18: 5.6, 19: 5, 20: 4.3, 21: 3.5, 22: 1.8 })
 
 interface TripPair {
   key: string; bank: number; km: number; baseline: number; ferryWalk: number; indexed: number
+  harbour: boolean; feeders: number; tram: boolean; regional: boolean
 }
 
 const banks = zones.map((zone) => zone.id.startsWith('1'))
 const piers = zones.map((zone) => ferryAccess(zone.center))
 const pairs: TripPair[] = zones.flatMap((origin, i) => zones.map((target, j) => {
   const km = i === j ? Math.max(.55, Math.min(2.6, Math.sqrt(origin.areaKm2) * .43)) : Math.max(.42, distance(origin.center, target.center) / 100)
-  const bank = banks[i] === banks[j] ? banks[i] ? 0 : 1 : 2
-  return { key: origin.id + '>' + target.id, bank, km, baseline: 7 + km * 3.25 + (bank === 2 ? 13 : 0),
-    ferryWalk: (piers[i] + piers[j]) / 8, indexed: i * count + j }
+  const harbour = banks[i] !== banks[j]
+  const feeders = (origin.gateway?.extraMinutes ?? 0) + (target.gateway?.extraMinutes ?? 0)
+  const bank = origin.gateway && target.gateway ? 5 : feeders ? harbour ? 4 : 3 : harbour ? 2 : banks[i] ? 0 : 1
+  return { key: origin.id + '>' + target.id, bank, km, harbour, feeders, baseline: 7 + km * 3.25 + (harbour ? 13 : 0) + feeders,
+    ferryWalk: (piers[i] + piers[j]) / 8, indexed: i * count + j,
+    tram: !feeders && banks[i] && banks[j] && [origin, target].every((zone) => zone.center.y < 1080 && zone.center.x > 300),
+    regional: Boolean(origin.gateway || target.gateway) && [origin, target].every((zone) =>
+      zone.gateway || zone.center.x > 720 && zone.center.x < 1120 && zone.center.y < 740) }
 }))
 
-const gravity = purposes.map((purpose) => {
+const controls = [...TCS_WEEKDAY, 1_350_000, 480_000, 0]
+let referenceSums: number[][] | undefined
+function weightsFor(profile: HistoricalProfile) {
+  const activity = profile.zones.concat(profile.gateway)
+  return purposes.map((purpose) => {
   const values = new Float64Array(pairs.length)
-  const bankSum = [0, 0, 0]
-  for (let i = 0; i < count; i++) for (let j = 0; j < count; j++) {
-    const key = i * count + j
-    const pair = pairs[key]
-    const weight = (zones[i].residents * zones[j][purpose.field]) / (1 + (pair.baseline / (purpose.field === 'jobs' ? 28 : 16)) ** 2.1)
-    values[key] = weight
+  const bankSum = new Array<number>(controls.length).fill(0)
+  for (const pair of pairs) {
+    const i = Math.floor(pair.indexed / count), j = pair.indexed % count
+    if (!controls[pair.bank] || purpose.id === 'crossDistrict' && i === j) continue
+    const weight = activity[i].residents * activity[j][purpose.field] /
+      (1 + (pair.baseline / (purpose.field === 'jobs' ? 28 : 16)) ** 2.1)
+    values[pair.indexed] = weight
     bankSum[pair.bank] += weight
   }
-  for (const pair of pairs) values[pair.indexed] *= .5 * TCS_WEEKDAY[pair.bank] * purpose.share / bankSum[pair.bank]
-  return values
-})
-
-function timeWeights(minute: number) {
-  const hour = Math.floor(minuteOfDay(minute) / 60)
-  const weekend = isWeekend(minute)
-  return purposes.map((purpose) => {
-    const rate = INTERVAL / MINUTES_PER_HOUR * (weekend ? purpose.weekend : 1)
-    return [rate * (weekend ? weekendOut : purpose.out)[hour], rate * (weekend ? weekendBack : purpose.back)[hour]]
+  return { values, bankSum }
   })
 }
 
-function expectedPair(i: number, j: number, rates: number[][]) {
+const gravityCache = new Map<string, Float64Array[]>()
+function gravityFor(profile: HistoricalProfile) {
+  const cached = gravityCache.get(profile.key)
+  if (cached) return cached
+  referenceSums ??= weightsFor(historicalProfile({ minute: 0, calendarStart: '2021-07-01' })).map((entry) => entry.bankSum)
+  const gravity = weightsFor(profile).map(({ values, bankSum }, index) => {
+    const factors = bankSum.map((sum, bank) => {
+      if (!sum) return 0
+      const ratio = sum / (referenceSums![index][bank] || sum)
+      const era = profile.year >= 2021 ? 1 : Math.min(1, .64 + (profile.year - 1979) * .009)
+      return .5 * controls[bank] * purposes[index].share * era * Math.sqrt(ratio) / sum
+    })
+    for (const pair of pairs) values[pair.indexed] *= factors[pair.bank]
+    return values
+  })
+  if (gravityCache.size >= 4) gravityCache.delete(gravityCache.keys().next().value!)
+  gravityCache.set(profile.key, gravity)
+  return gravity
+}
+
+const weekdayPeaks = [8, 18].map((h) => purposes.reduce((sum, purpose) => sum + purpose.share * (purpose.out[h] + purpose.back[h]) / 2, 0))
+const weekdayControl = (hour: number) => hour === 8 ? .13 / weekdayPeaks[0] : hour === 18 ? .14 / weekdayPeaks[1] :
+  .73 / (1 - weekdayPeaks[0] - weekdayPeaks[1])
+
+function timeWeights(clock: DemandClock) {
+  const hour = Math.floor(minuteOfDay(clock.minute) / 60)
+  const dayType = calendarDayType(clock, true)
+  const weekend = dayType !== 'weekday'
+  const factor = weekend ? 1 : weekdayControl(hour)
+  return purposes.map((purpose) => {
+    const rate = INTERVAL / MINUTES_PER_HOUR * (weekend ? purpose.weekend : 1) *
+      (dayType === 'holiday' ? purpose.id === 'work' || purpose.id === 'school' ? .45 : 1.06 : 1)
+    return [factor * rate * (weekend ? weekendOut : purpose.out)[hour], factor * rate * (weekend ? weekendBack : purpose.back)[hour]]
+  })
+}
+
+function expectedPair(i: number, j: number, rates: number[][], gravity: Float64Array[]) {
   const outgoing = i * count + j
   const incoming = j * count + i
   return purposes.reduce((sum, _, purpose) => sum + gravity[purpose][outgoing] * rates[purpose][0] +
     gravity[purpose][incoming] * rates[purpose][1], 0)
 }
 
-export function demandDirections(id: string, minute: number) {
+export function demandDirections(id: string, time: number | DemandClock) {
   const origin = zones.findIndex((zone) => zone.id === id)
   if (origin < 0) return { total: 0, destinations: [] as { id: string; trips: number; point: { x: number; y: number } }[] }
-  const rates = timeWeights(minute)
-  const links = zones.map((zone, j) => ({ id: zone.id, trips: expectedPair(origin, j, rates), point: zone.center }))
+  const clock = asClock(time), gravity = gravityFor(historicalProfile(clock)), rates = timeWeights(clock)
+  const links = zones.slice(0, typeof time === 'number' ? localCount : count).map((zone, j) =>
+    ({ id: zone.id, trips: expectedPair(origin, j, rates, gravity), point: zone.center }))
   return { total: Math.round(links.reduce((sum, link) => sum + link.trips, 0)),
     destinations: links.filter((link) => link.id !== id && link.trips >= 1).sort((a, b) => b.trips - a.trips).slice(0, 5) }
 }
 
-export function demandSurface(minute: number) {
-  const rates = timeWeights(minute)
-  return zones.map((_, i) => zones.reduce((sum, _, j) => sum + expectedPair(i, j, rates), 0))
+const flowCache = new Map<string, Float64Array>()
+function demandFor(clock: DemandClock, profile: HistoricalProfile, rates: number[][], gravity: Float64Array[]) {
+  const key = profile.key + ':' + calendarDayType(clock, true) + ':' + Math.floor(minuteOfDay(clock.minute) / 60)
+  const cached = flowCache.get(key)
+  if (cached) return cached
+  const flow = Float64Array.from(pairs, (pair) => expectedPair(Math.floor(pair.indexed / count), pair.indexed % count, rates, gravity))
+  if (flowCache.size >= 72) flowCache.delete(flowCache.keys().next().value!)
+  flowCache.set(key, flow)
+  return flow
 }
 
-export function activityPopulation(id: string, day: number, hour: number) {
+export function demandSurface(time: number | DemandClock) {
+  const clock = asClock(time), profile = historicalProfile(clock)
+  const flow = demandFor(clock, profile, timeWeights(clock), gravityFor(profile))
+  const last = typeof time === 'number' ? localCount : count
+  return hongKong.zones.map((_, i) => flow.subarray(i * count, i * count + last).reduce((sum, value) => sum + value, 0))
+}
+
+export function activityPopulation(id: string, day: number | DemandClock, hour: number) {
   const index = zones.findIndex((zone) => zone.id === id)
   if (index < 0) return 0
-  const weekend = isWeekend(day)
+  const clock = asClock(day), profile = historicalProfile(clock), gravity = gravityFor(profile)
+  const weekend = calendarDayType(clock, true) !== 'weekday'
   return Math.max(0, Math.round(purposes.reduce((present, purpose, p) => {
     const out = weekend ? weekendOut : purpose.out
     const back = weekend ? weekendBack : purpose.back
@@ -112,35 +186,52 @@ export function activityPopulation(id: string, day: number, hour: number) {
     for (let h = 0; h < hour; h++) absent += out[h] - back[h]
     for (let j = 0; j < count; j++) net += gravity[p][j * count + index] - gravity[p][index * count + j]
     return present + net * absent * (weekend ? purpose.weekend : 1)
-  }, zones[index].residents)))
+  }, profile.zones[index]?.residents ?? profile.gateway[index - localCount]?.residents ?? 0)))
 }
 
-function alternative(pair: TripPair, peak: boolean) {
-  const walk = pair.bank === 2 || pair.km > 3.8 ? Infinity : 3 + pair.km * 15.2
-  const bus = pair.baseline + (peak ? 5 : 1) + MODE_VALUE * (pair.bank === 2 ? 15 : 7)
-  const ferry = pair.bank !== 2 ? Infinity : 20 + 1.8 * pair.km + pair.ferryWalk + MODE_VALUE * 7
-  const costs = [walk, bus, ferry]
+function alternative(pair: TripPair, peak: boolean, profile: HistoricalProfile) {
+  const walk = pair.harbour || pair.feeders || pair.km > 3.8 ? Infinity : 3 + pair.km * 15.2
+  const bus = pair.baseline + (peak ? 5 : 1) + MODE_VALUE * (pair.harbour ? 15 : 7)
+  const minibus = pair.harbour || pair.feeders > 25 ? Infinity : 9 + pair.km * 2.8 + pair.feeders + (peak ? 6 : 2) + MODE_VALUE * 10
+  const tram = pair.tram ? 9 + pair.km * 5.1 : Infinity
+  const ferry = !pair.harbour ? Infinity : 19 + 1.8 * pair.km + pair.ferryWalk + pair.feeders + MODE_VALUE * 7
+  const car = 12 + pair.km * 1.85 + pair.feeders * .72 + (peak ? 9 : 2) + (pair.harbour ? 12 : 0) +
+    MODE_VALUE * 18 + (profile.year < 1990 ? 15 : 9)
+  const regionalRail = pair.regional ? 19 + pair.km * 1.6 + pair.feeders * (profile.electrified ? .68 : .9) +
+    (profile.electrified ? 1 : 8) : Infinity
+  const costs = [walk, bus, minibus, tram, ferry, car, regionalRail]
   const best = Math.min(...costs)
-  return { mode: choices[costs.indexOf(best)], cost: best }
+  const weights = costs.map((cost) => Math.exp((best - cost) / 6.8))
+  const total = weights.reduce((sum, value) => sum + value, 0)
+  let cumulative = 0
+  return { mode: choices[costs.indexOf(best)], cost: best - Math.log(total) * 2.3,
+    cumulative: weights.map((value) => cumulative += value / total) }
 }
 
-export function demandPeriod(minute: number) {
+export function demandPeriod(time: number | DemandClock) {
+  const clock = asClock(time), minute = clock.minute
   const hour = minuteOfDay(minute) / 60
   if (hour < 5 || hour >= 23) return 'night'
-  if (!isWeekend(minute)) {
+  if (calendarDayType(clock, true) === 'weekday') {
     if (hour >= 7 && hour < 10) return 'morning'
     if (hour >= 17 && hour < 20) return 'evening'
   }
   return 'offPeak'
 }
 
-export function isPeak(minute: number) {
-  const period = demandPeriod(minute)
+export function isPeak(time: number | DemandClock) {
+  const period = demandPeriod(time)
   return period === 'morning' || period === 'evening'
 }
 
-export function retainAlternative(game: GameState, count: number, mode: Mode = 'bus') {
-  if (game.hongKong) game.hongKong.alternatives[mode] += count
+export function retainAlternative(game: GameState, count: number, mode: AlternativeMode = 'bus', failedOrigin?: string) {
+  if (game.hongKong) {
+    game.hongKong.alternatives[mode] = (game.hongKong.alternatives[mode] ?? 0) + count
+    if (failedOrigin) {
+      const pressure = game.hongKong.poorlyServed ??= {}
+      pressure[failedOrigin] = (pressure[failedOrigin] ?? 0) + count
+    }
+  }
   post(game, 'unmet', count)
 }
 
@@ -152,13 +243,22 @@ function rounded(game: GameState, key: string, value: number, maximum = Infinity
 }
 
 export function generateHongKongDemand(game: GameState, access: Record<string, DistrictAccess>, admit: (game: GameState, id: string, group: PassengerGroup) => number) {
-  const rates = timeWeights(game.minute)
-  const network = makeRoutingNetwork(game)
+  const profile = historicalProfile(game), rates = timeWeights(game), gravity = gravityFor(profile)
+  const flow = demandFor(game, profile, rates, gravity)
+  const stops = zones.map((zone) => {
+    if (!zone.gateway) return access[zone.id]?.choices ?? []
+    const proxy = access[zone.gateway.proxy]?.choices ?? []
+    const feeder = zone.gateway.extraMinutes * (profile.electrified && zone.gateway.group === 'east' ? .8 : 1)
+    return proxy.map((choice) => ({ ...choice, minutes: choice.minutes.map((time) => time + feeder),
+      shares: choice.shares.map((share) => share * .42) }))
+  })
+  const network = stops.some((stop) => stop.length) ? makeRoutingNetwork(game) : undefined
   const plans = new Map<string, ReturnType<typeof routesFrom>>()
   const paths = new Map<string, Journey | undefined>()
   const getPath = (from: string, to: string) => {
     const key = from + '>' + to
     if (paths.has(key)) return paths.get(key)
+    if (!network) return
     const plan = plans.get(from) ?? routesFrom(network, [{ stationId: from, minutes: 0 }])
     plans.set(from, plan)
     const path = plan([{ stationId: to, minutes: 0 }])
@@ -166,20 +266,33 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
     return path
   }
   const newQueue = new Map<string, PassengerGroup>()
-  const peak = isPeak(game.minute)
+  const peak = isPeak(game)
+  const alternatives = alternativesFor(profile, peak)
+  const operations = game.hongKong!
+  const pressure = operations.poorlyServed ??= {}
+  const roundAlternatives = (amount: number, other: typeof alternatives[number], phase: number) => {
+    let prior = 0
+    for (const [index, mode] of choices.entries()) {
+      const assigned = index === choices.length - 1 ? amount : Math.floor(amount * other.cumulative[index] + phase)
+      operations.alternatives[mode] = (operations.alternatives[mode] ?? 0) + assigned - prior
+      prior = assigned
+    }
+    post(game, 'unmet', amount)
+  }
   for (let i = 0; i < count; i++) {
-    const from = access[zones[i].id]?.choices ?? []
+    const from = stops[i]
     let leaving = 0
     for (let j = 0; j < count; j++) {
       const pair = pairs[i * count + j]
-      const expected = expectedPair(i, j, rates)
+      const expected = flow[pair.indexed]
+      if (!expected) continue
       const trips = rounded(game, pair.key, expected)
       if (!trips) continue
       leaving += trips
       post(game, 'demand', trips)
       game.hongKong!.od[pair.key] = (game.hongKong!.od[pair.key] ?? 0) + trips
-      const other = alternative(pair, peak)
-      const to = access[zones[j].id]?.choices ?? []
+      const other = alternatives[pair.indexed]
+      const to = stops[j]
       const candidates: { value: number; journey: Journey; access: number; egress: number }[] = []
       for (const board of from) for (const alight of to) {
         if (board.stationId === alight.stationId) continue
@@ -203,7 +316,8 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
       }
       const eligible = candidates.reduce((sum, option) => sum + option.value, 0)
       const rail = eligible ? rounded(game, 'rail:' + pair.key, trips * eligible, trips) : 0
-      retainAlternative(game, trips - rail, other.mode)
+      roundAlternatives(trips - rail, other, ((pair.indexed + game.minute / INTERVAL * 17) % 101) / 101)
+      if (other.cost > 45 && trips > rail) pressure[zones[i].id] = (pressure[zones[i].id] ?? 0) + trips - rail
       if (!rail) continue
       // Allocate the integer batch once, even when several stations cover the same district.
       const allocations = candidates.map((option, k) => ({ k, passengers: Math.floor(rail * option.value / eligible), remainder: (rail * option.value / eligible) % 1 }))
@@ -213,14 +327,25 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
         if (!passengers) continue
         const option = candidates[k]
         const walk = Math.round(option.access * 2) / 2, egress = Math.round(option.egress * 2) / 2
-        const key = JSON.stringify([option.journey.legs, walk, egress, other.mode])
+        const key = JSON.stringify([option.journey.legs, walk, egress, other.mode, zones[i].id])
         const existing = newQueue.get(key)
         if (existing) existing.count += passengers
         else newQueue.set(key, { count: passengers, started: game.minute, readyAt: game.minute + walk, egress,
-          legs: option.journey.legs, tickets: option.journey.tickets, alternative: other.mode })
+          legs: option.journey.legs, tickets: option.journey.tickets, alternative: other.mode, origin: zones[i].id })
       }
     }
     game.districtDemand[zones[i].id] = leaving
   }
   for (const group of newQueue.values()) admit(game, group.legs[0].board, group)
+}
+
+const alternateCache = new Map<string, ReturnType<typeof alternative>[]>()
+function alternativesFor(profile: HistoricalProfile, peak: boolean) {
+  const key = profile.key + ':' + peak
+  const cached = alternateCache.get(key)
+  if (cached) return cached
+  const result = pairs.map((pair) => alternative(pair, peak, profile))
+  if (alternateCache.size >= 6) alternateCache.delete(alternateCache.keys().next().value!)
+  alternateCache.set(key, result)
+  return result
 }

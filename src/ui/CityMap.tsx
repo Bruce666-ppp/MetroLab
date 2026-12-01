@@ -6,10 +6,11 @@ import { getCity, districtAt, minuteOfDay, populationOf } from '../engine/city.t
 import { relocationQuote } from '../engine/actions.ts'
 import { allTrack, openEndOf, sectionKey } from '../engine/alignment.ts'
 import { canAfford, HKD } from '../engine/economy.ts'
+import { isMarine } from '../engine/engineeringSurvey.ts'
 import { clamp, distance } from '../engine/geometry.ts'
 import { existingMtrStationAt } from '../engine/hongKong.ts'
 import { stationPreview, stationRadius, stationSiteError, waitingAt } from '../engine/network.ts'
-import { quoteInsertion, roundPoint, waterTrackEnds } from '../engine/planning.ts'
+import { branchStart, quoteInsertion, roundPoint, waterTrackEnds } from '../engine/planning.ts'
 import type { LineQuote } from '../engine/planning.ts'
 import { railUsers } from '../engine/rails.ts'
 import { layers } from '../engine/save.ts'
@@ -19,7 +20,8 @@ import type { StationNetwork } from '../engine/stations.ts'
 import { curveSpeedKmh, ENGINEERING, minimumRadius, nearestOnTrack, offsetTrackPath, pieceTangent, pointOnTrack, radiusStatus, tangentsAgree, trackColors,
   trackCurves, trackLength, trackPath, unitsToMeters } from '../engine/track.ts'
 import { trainPosition } from '../engine/trains.ts'
-import type { GameState, Layer, Point, Station, TrackMethod, TrackSection } from '../engine/types.ts'
+import type { GameState, Layer, Point, Speed, Station, TrackMethod, TrackSection } from '../engine/types.ts'
+import { serviceOpen } from '../engine/works.ts'
 import type { networkReach } from '../engine/analytics.ts'
 import { AnimatedTrain } from './AnimatedTrain.tsx'
 import { BaseMap, layerColors } from './BaseMap.tsx'
@@ -32,9 +34,9 @@ import { HongKongMap } from './HongKongMap.tsx'
 import { StationLayer } from './StationLayer.tsx'
 import { mapLabelWidth, stationPositionIndex } from './stationMap.ts'
 import type { Rect } from './stationMap.ts'
-import { appendDraftStop, appendHongKongStop, closeDraft, draftPosition, editControl, loopTarget, moveDraftStation, placesHongKongStation,
-  quoteDraft, replaceDraftStop } from './interaction.ts'
-import type { ControlSelection, LineDraft, MapTarget, Selection, Tool } from './interaction.ts'
+import { activeGaps, appendDraftStop, appendHongKongStop, canDraw, closeDraft, draftPosition, editControl, loopTarget, moveDraftStation,
+  placesHongKongStation, quoteDraft, replaceDraftStop, setDraftSectionControls } from './interaction.ts'
+import type { ConstructionConnection, ControlSelection, EditTarget, LineDraft, MapTarget, Selection, Tool } from './interaction.ts'
 import type { PerformanceStats } from './performanceStats.ts'
 import { sectionPath, trackMapIndex, visibleTrackIndex } from './trackMap.ts'
 
@@ -47,11 +49,15 @@ interface Props {
   flat: boolean
   quality: GraphicsQuality
   stats?: PerformanceStats
+  speed: Speed
   toggleView: () => void
   tool: Tool
   selected: Selection
   draft?: LineDraft
   draftQuote?: LineQuote
+  focusPoint?: Point
+  demolitionTarget?: EditTarget
+  throughPreview?: { sections: TrackSection[]; color: string }
   insertionPoint?: Point
   stationMethod: TrackMethod
   setStationMethod: (method: TrackMethod) => void
@@ -65,6 +71,11 @@ interface Props {
   toggleControl: () => void
   setDraftPlacement: (station: boolean) => void
   draftMethod: (method: TrackMethod) => void
+  scheduleDraft: (value: boolean) => void
+  editPlan: () => void
+  discardDraft: () => void
+  applySection: () => void
+  resumeDraft: () => void
 }
 
 interface Camera extends Point { zoom: number }
@@ -73,6 +84,15 @@ type Gesture = { x: number; y: number; camera: Camera; pointer: number; kind: 'p
   station?: string; control?: ControlSelection; moved?: boolean }
 const extent = (city: { width: number; height: number }): Camera => ({ x: city.width * 0.5, y: city.height * 0.5, zoom: 1 })
 const emptyStations: Station[] = []
+const marinePaths = new WeakMap<TrackSection, string>()
+function marinePath(section: TrackSection) {
+  let path = marinePaths.get(section)
+  if (path === undefined) {
+    path = section.pieces.filter(isMarine).map((piece) => trackPath([piece])).join('')
+    marinePaths.set(section, path)
+  }
+  return path
+}
 
 function TurnoutPreview({ quote, scale, color }: { quote: LineQuote; scale: number; color: string }) {
   const turnout = quote.turnout
@@ -98,15 +118,18 @@ function TurnoutPreview({ quote, scale, color }: { quote: LineQuote; scale: numb
   </g>
 }
 
-export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLayer, flat, quality, stats, toggleView, tool, selected, draft, draftQuote, insertionPoint,
+export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLayer, flat, quality, stats, speed, toggleView, tool, selected, draft, draftQuote, insertionPoint,
+  focusPoint, demolitionTarget, throughPreview, editPlan, discardDraft, applySection, resumeDraft,
   stationMethod, setStationMethod, clickMap, addStop, chooseDraftLine, changeBuildType, commitLine, cancelDraft, smooth, toggleControl, setDraftPlacement,
-  draftMethod }: Props) {
+  draftMethod, scheduleDraft }: Props) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage ?? 'en'
   const city = getCity(game.cityId)
   const hongKong = Boolean(city.hongKong)
-  const mapLayers = hongKong ? layers : layers.filter((layer) => layer !== 'employment' && layer !== 'flow')
+  const mapLayers = hongKong ? layers : layers.filter((layer) => !['employment', 'flow', 'stationFlow', 'unmet'].includes(layer))
   const layer = mapLayers.includes(savedLayer) ? savedLayer : 'standard'
+  const hour = Math.floor(game.minute / 60)
+  const analysisClock = useMemo(() => ({ calendarStart: game.calendarStart, minute: hour * 60 }), [game.calendarStart, hour])
   const maximumZoom = hongKong ? 13 : 3.8
   const viewport = useRef<HTMLDivElement>(null)
   const svg = useRef<SVGSVGElement>(null)
@@ -144,6 +167,11 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   const scheduleInput = useCallback(() => {
     if (!frame.current) frame.current = requestAnimationFrame(flushInput)
   }, [flushInput])
+  useLayoutEffect(() => {
+    if (!focusPoint) return
+    cameraTarget.current = pending.current.camera = { ...focusPoint, zoom: Math.max(2.8, cameraTarget.current.zoom) }
+    scheduleInput()
+  }, [focusPoint, scheduleInput])
   const clearHover = useCallback(() => {
     pending.current.hover = undefined
     setHover(undefined)
@@ -205,23 +233,21 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   }
   const reset = () => setView(extent(city))
   const stations = useMemo(() => new Map(game.stations.map((station) => [station.id, station])), [game.stations])
-  const activateStation = useCallback((id: string) => {
-    if (tool === 'line') addStop(id)
-    else if (tool !== 'move') clickMap({ point: stations.get(id)!.position, selection: { type: 'station', id } })
-  }, [tool, addStop, clickMap, stations])
   // The simulation clock changes dispatch times without changing map geometry or serving lines.
-  const mapLines = useMemo(() => ({ lines: game.lines, infrastructure: game.infrastructure }), [stationNetwork])
+  const mapLines = useMemo(() => ({ lines: game.lines, infrastructure: game.infrastructure, connections: game.connections }), [stationNetwork])
   const lineById = useMemo(() => new Map(mapLines.lines.map((line) => [line.id, line])), [mapLines])
-  const selectedLine = selected?.type === 'line' ? lineById.get(selected.id) : undefined
+  const connectionLine = draft?.connection?.chosen
+  const selectedLine = connectionLine ? lineById.get(connectionLine) : selected?.type === 'line' ? lineById.get(selected.id) : undefined
   const selectedStation = selected?.type === 'station' ? stations.get(selected.id) : undefined
   const highlightedLines = useMemo(() => new Set(selectedStation ?
     stationNetwork.get(selectedStation.id)?.services.map(({ lineId }) => lineId) : selectedLine ? [selectedLine.id] : []),
   [selectedStation, selectedLine, stationNetwork])
   const highlightedStops = useMemo(() => new Set(selectedLine ? lineStationIds(selectedLine) : []), [selectedLine])
-  const sharedRails = useMemo(() => [...railUsers(mapLines.lines)].flatMap(([id, lines]) => {
+  const owners = useMemo(() => railUsers(mapLines.lines), [mapLines])
+  const sharedRails = useMemo(() => [...owners].flatMap(([id, lines]) => {
     const section = mapLines.infrastructure?.[id]
     return section && lines.length > 1 ? [{ id, lines, section }] : []
-  }), [mapLines])
+  }), [mapLines, owners])
   const alignments = useMemo(() => {
     const sharedIds = new Set(sharedRails.map(({ id }) => id))
     return mapLines.lines.map((line) => {
@@ -235,8 +261,19 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
     })
   }, [mapLines, sharedRails])
   const hitsAt = useMemo(() => trackMapIndex(mapLines.lines), [mapLines])
+  const links = useMemo(() => Object.entries(mapLines.connections ?? {}), [mapLines])
+  const draftTracks = useMemo(() => draftQuote?.rows.map(({ section }) => section) ?? [], [draftQuote])
+  const gapTracks = useMemo(() => draft ? activeGaps(game, draft).flatMap(([from, to]): TrackSection[] => {
+    const start = draftPosition(game, draft, from) ?? draftQuote?.turnout?.point
+    const end = draftPosition(game, draft, to)
+    return start && end ? [{ from, to, controls: [], pieces: [{ kind: 'straight', from: start, to: end }] }] : []
+  }) : [], [draft, game.stations, game.lines, draftQuote?.turnout])
+  const draftIndex = useMemo(() => visibleTrackIndex([...draftTracks, ...gapTracks]), [draftTracks, gapTracks])
+  const showSegmentFlow = hongKong && (layer === 'flow' || layer === 'congestion')
+  const railSections = useMemo(() => showSegmentFlow ? Object.entries(mapLines.infrastructure ?? {}) : [], [mapLines, showSegmentFlow])
   const drawableSections = useMemo(() => [...new Set([...alignments.flatMap(({ sections, independent }) => [...sections, ...independent]),
-    ...sharedRails.map(({ section }) => section)])], [alignments, sharedRails])
+    ...sharedRails.map(({ section }) => section), ...railSections.map(([, section]) => section), ...links.map(([, section]) => section)])],
+  [alignments, sharedRails, railSections, links])
   const queryTracks = useMemo(() => visibleTrackIndex(drawableSections), [drawableSections])
   const visibleTrack = useMemo(() => queryTracks(viewBounds), [queryTracks, viewBounds])
   const visibleAlignments = useMemo(() => alignments.flatMap(({ line, sections, independent }) => {
@@ -246,6 +283,15 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
       [{ line, sections: visibleSections, independent: visible, allIndependent: independent, path: visible.map(sectionPath).join('') }] : []
   }).sort((a, b) => Number(highlightedLines.has(a.line.id)) - Number(highlightedLines.has(b.line.id))),
   [alignments, visibleTrack, highlightedLines])
+  const builtControls = useMemo(() => tool === 'demolish' ? visibleAlignments.flatMap(({ line, sections }) => sections.flatMap((section) => {
+    const branch = line.branches?.find((entry) => entry.track.includes(section))
+    const index = openEndOf(section) ?? (branch?.track ?? line.track).indexOf(section)
+    const key = sectionKey(branch && index === 0 ? branchStart : section.from, section.to)
+    return section.controls.map((point, control): Extract<EditTarget, { type: 'builtControl' }> => ({
+      type: 'builtControl', point, control: { key, index: control },
+      section: { type: 'section', id: line.id, branchId: branch?.id, index, from: section.from, to: section.to },
+    }))
+  })) : [], [tool, visibleAlignments])
   const sharedDisplay = useMemo(() => sharedRails.map((entry) => {
     const lane = Math.min(4, 16 / entry.lines.length)
     const bands = entry.lines.map((_, index) => offsetTrackPath(entry.section.pieces, (index - (entry.lines.length - 1) / 2) * lane / scale))
@@ -253,33 +299,67 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   }), [sharedRails, scale])
   const trains = useMemo(() => game.trains.flatMap((train) => {
     const line = lineById.get(train.lineId)
-    const point = line && train.active && !line.suspended ? trainPosition(train, line, stations) : undefined
+    const point = speed <= 4 && line && train.active && serviceOpen(line, game.minute, train.routeId) ? trainPosition(train, line, stations) : undefined
     const station = line && stations.get(routeFor(line, train.routeId)?.stops[train.at] ?? '')
     return line && point && station ? [{ train, line, point, station }] : []
-  }), [game.trains, lineById, stations])
+  }), [game.trains, lineById, stations, speed, game.minute])
   const visibleTrains = useMemo(() => trains.filter(({ point }) => point.x >= viewBounds.left && point.x <= viewBounds.right &&
     point.y >= viewBounds.top && point.y <= viewBounds.bottom), [trains, viewBounds])
   const stationIndex = useMemo(() => stationPositionIndex(game.stations, draft?.stationMoves), [game.stations, draft?.stationMoves])
-  const pickingTurnout = Boolean(draft?.branch && (!draft.turnout || draft.relocatingTurnout))
-  const closureId = draft && loopTarget(game, draft)
+  const drawing = tool === 'line' && canDraw(draft)
+  const pickingTurnout = Boolean(drawing && draft?.branch && (!draft.turnout || draft.relocatingTurnout))
+  const closureId = drawing && draft ? loopTarget(game, draft) : undefined
   const closurePoint = draft && closureId ? draftPosition(game, draft, closureId) : undefined
   const closureAt = (point: Point) => closureId && closurePoint && distance(closurePoint, point) <= Math.min(30, 14 / scale)
-  const turnoutAt = (point: Point) => {
-    const hit = hitsAt(point, Math.min(27, 14 / scale), { lineId: draft?.id })[0]
+  const turnoutAt = useCallback((point: Point, lineId = draft?.id) => {
+    const hit = hitsAt(point, Math.min(27, 14 / scale), { lineId })[0]
     if (!hit) return
     const length = trackLength(hit.section.pieces), snap = Math.min(5, 8 / scale)
     return { ...hit, location: { from: hit.section.from, to: hit.section.to,
       offset: hit.offset < snap ? 0 : length - hit.offset < snap ? length : hit.offset } }
-  }
+  }, [hitsAt, scale, draft?.id])
+  const canChooseConnection = drawing && hongKong && draft?.kind === 'draw' && !draft.id && !draft.branch &&
+    !draft.stops.length && !draft.pending.length
+  const connectionAt = useCallback((point: Point, station?: Station): ConstructionConnection | undefined => {
+    if (!canChooseConnection) return
+    if (station) {
+      const candidates = stationNetwork.get(station.id)?.services.map(({ lineId }) => {
+        const line = lineById.get(lineId)!
+        const section = line.track.find((entry) => entry.from === station.id || entry.to === station.id)
+        const location = section && { from: section.from, to: section.to,
+          offset: section.from === station.id ? 0 : trackLength(section.pieces) }
+        return { lineId, location }
+      }) ?? []
+      if (candidates.length) return { point: station.position, stationId: station.id, candidates, chosen: candidates[0].lineId }
+      return
+    }
+    const primary = hitsAt(point, Math.min(15, 9 / scale))[0]
+    if (!primary) return
+    const candidates = hitsAt(primary.point, .018).map(({ lineId }) => {
+      const match = turnoutAt(primary.point, lineId)
+      return { lineId, location: match && match.distance <= .018 ? match.location : undefined }
+    })
+    return { point: primary.point, candidates, chosen: primary.lineId }
+  }, [canChooseConnection, hitsAt, lineById, scale, stationNetwork, turnoutAt])
+  const activateStation = useCallback((id: string) => {
+    const station = stations.get(id)!
+    if (drawing) {
+      const connection = connectionAt(station.position, station)
+      if (connection) clickMap({ point: station.position, connection, selection: { type: 'station', id } })
+      else addStop(id)
+    } else if (tool !== 'move') clickMap({ point: station.position, selection: { type: 'station', id }, editTarget: { type: 'station', id } })
+  }, [tool, drawing, stations, connectionAt, clickMap, addStop])
   const handles = useMemo(() => draft?.kind === 'edit' ? (draftQuote?.rows ?? []).flatMap(({ section, reused }) => {
     const key = sectionKey(section.from, section.to)
+    if (draft.localStation || draft.localSection && draft.localSection !== key) return []
     if (reused && !draft.branch && !lineById.get(draft.id ?? '')?.track.some((entry) => entry.from === section.from && entry.to === section.to)) return []
     const controls = section.controls.map((point, index) => ({ point, key, index }))
     if (hongKong) for (const { side, point } of waterTrackEnds(section)) {
       controls.push({ point, key, index: side === 'head' ? -1 : section.controls.length })
     }
     return controls
-  }) : draft ? [...Object.entries(draft.controls).flatMap(([key, points]) => points.map((point, index) => ({ key, point, index }))),
+  }) : draft && !draft.localStation ? [...Object.entries(draft.controls).flatMap(([key, points]) =>
+    !draft.localSection || draft.localSection === key ? points.map((point, index) => ({ key, point, index })) : []),
     ...draft.pending.map((point, index) => ({ key: 'pending', point, index }))] : [], [draft, draftQuote, lineById, hongKong])
 
   function selectableControl(point: Point) {
@@ -302,7 +382,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   }
 
   function stationAt(point: Point, precise = false): Station | undefined {
-    if (tool === 'line') {
+    if (drawing) {
       if (pickingTurnout || draft?.control || draft?.placingControl) return undefined
       const radius = hongKong ? precise ? Math.min(13, 14 / scale) : Math.min(32, 18 / scale) : 18 / scale
       const station = stationIndex.closest(point, radius)?.station
@@ -341,17 +421,45 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
     return primary ? hitsAt(primary.point, .012) : []
   }
 
+  function editTargetAt(point: Point): EditTarget | undefined {
+    const planned = draft?.stops.find((id) => draft.proposed[id] && distance(draft.proposed[id], point) * scale < 9)
+    const station = planned ?? stationAt(point)?.id
+    if (station) return { type: 'station', id: station }
+    const handle = selectableControl(point)
+    if (handle) return { type: 'control', control: handle }
+    const builtControl = builtControls.find((entry) => distance(entry.point, point) * scale <= 7)
+    if (builtControl) return builtControl
+    const tolerance = 9 / scale
+    const candidates = draftIndex({ left: point.x - tolerance, right: point.x + tolerance,
+      top: point.y - tolerance, bottom: point.y + tolerance })
+    let gap = tolerance
+    let found: TrackSection | undefined
+    for (const section of candidates) {
+      const hit = nearestOnTrack(section.pieces, point)
+      if (hit && hit.distance <= gap) { found = section; gap = hit.distance }
+    }
+    const hit = hitsAt(point, Math.min(tolerance, gap))[0]
+    if (found && (draft?.kind === 'draw' || !hit)) return { type: 'draftSection', key: sectionKey(found.from, found.to) }
+    if (hit) return { type: 'section', id: hit.lineId, branchId: hit.branchId, index: hit.end ?? hit.index,
+      from: hit.section.from, to: hit.section.to }
+    const link = links.find(([, section]) => (nearestOnTrack(section.pieces, point)?.distance ?? Infinity) <= tolerance)
+    if (link) return { type: 'connection', id: link[0] }
+  }
+
   function pointerDown(event: ReactPointerEvent<SVGSVGElement>) {
     if (event.button > 2 || gesture.current) return
     const point = coordinates(event.currentTarget, event.clientX, event.clientY, event.shiftKey).world
     const primary = event.button === 0 && !event.shiftKey && !draft?.control
-    const control = primary && tool === 'line' && !pickingTurnout && !(hongKong && placesHongKongStation(draft)) ? selectableControl(point) : undefined
-    const marker = primary && (tool === 'line' || tool === 'move') && !control ? stationAt(point) : undefined
-    const planned = primary && tool === 'line' && draft && !control && !pickingTurnout ? draft.stops.find((id) =>
+    const control = primary && drawing && !pickingTurnout && !(hongKong && placesHongKongStation(draft)) ? selectableControl(point) : undefined
+    const marker = primary && (drawing || tool === 'move') && !control ? stationAt(point) : undefined
+    const planned = primary && drawing && draft && !control && !pickingTurnout ? draft.stops.find((id) =>
+      (!draft.localStation || draft.localStation === id) && !draft.localSection &&
       draft.proposed[id] && distance(draft.proposed[id], point) * scale < 9) : undefined
     const movable = planned ?? (marker && (tool === 'move' ? selectedStation?.id === marker.id :
-      hongKong && draft?.kind === 'edit' && draft.stops.includes(marker.id)) ? marker.id : undefined)
-    const kind = control || movable ? 'edit' : marker && tool === 'line' ? 'draw' : 'pan'
+      hongKong && draft?.kind === 'edit' && !draft.localSection && (!draft.localStation || draft.localStation === marker.id) &&
+      draft.stops.includes(marker.id)) ? marker.id : undefined)
+    const choosingConnection = canChooseConnection && marker && stationNetwork.get(marker.id)?.services.length
+    const kind = control || movable ? 'edit' : marker && drawing && !draft?.localStation && !draft?.localSection && !choosingConnection ? 'draw' : 'pan'
     event.currentTarget.focus({ preventScroll: true })
     gesture.current = { x: event.clientX, y: event.clientY, camera: cameraTarget.current, pointer: event.pointerId,
       kind, last: marker?.id, station: movable, control }
@@ -430,13 +538,30 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
     const hits = tool === 'station' && selection?.type !== 'station' ? insertionHits(world) : []
     const turnout = pickingTurnout ? turnoutAt(world) : undefined
     clickMap({ point: world, selection, shift: event.shiftKey, control: selectableControl(world),
+      editTarget: tool === 'modify' || tool === 'demolish' || tool === 'connect' ? editTargetAt(world) : undefined,
+      connection: tool === 'line' && connectionAt(world, selection?.type === 'station' ? stations.get(selection.id) : undefined) || undefined,
       turnout: turnout && { lineId: turnout.lineId, location: turnout.location },
       trackPoint: hits[0]?.point, trackLines: hits.map((hit) => hit.lineId), surveyTolerance: Math.min(11, 14 / scale) })
   }
 
   const hoveredStation = hover && !panning ? stationAt(hover.world, hover.shift) : undefined
-  const placingStation = hongKong && !pickingTurnout && placesHongKongStation(draft, hover?.shift)
-  const hoverSiteError = hongKong && hover && tool !== 'select' ? stationSiteError(city, hover.world) : undefined
+  const removal = tool === 'demolish' ? hover && !moving ? editTargetAt(hover.world) ?? demolitionTarget : demolitionTarget : undefined
+  const removalPoint = removal?.type === 'station' ? stations.get(removal.id)?.position ?? draft?.proposed[removal.id] :
+    removal?.type === 'control' ? handles.find((handle) =>
+      handle.key === removal.control.key && handle.index === removal.control.index)?.point : removal?.type === 'builtControl' ? removal.point : undefined
+  const removalSections = removal?.type === 'section' ? (() => {
+    const line = lineById.get(removal.id)
+    if (typeof removal.index === 'string') return [line?.openEnds?.[removal.index]]
+    const route = removal.branchId ? line?.branches?.find((branch) => branch.id === removal.branchId)?.track : line?.track
+    return [route?.[removal.index]]
+  })() : removal?.type === 'connection' ? [mapLines.connections?.[removal.id]] :
+    removal?.type === 'draftSection' ? [...draftTracks, ...gapTracks].filter((section) => sectionKey(section.from, section.to) === removal.key) :
+    removal?.type === 'station' ? (stationNetwork.get(removal.id)?.services ?? []).flatMap(({ lineId }) => {
+      const line = lineById.get(lineId)
+      return line ? allTrack(line).filter((section) => section.from === removal.id || section.to === removal.id) : []
+    }) : []
+  const placingStation = drawing && hongKong && !pickingTurnout && placesHongKongStation(draft, hover?.shift)
+  const hoverSiteError = hongKong && hover && (placingStation || tool === 'station' || tool === 'move') ? stationSiteError(city, hover.world) : undefined
   const trackInsertion = hover && tool === 'station' && !hoveredStation && !hoverSiteError ? insertionHits(hover.world) : []
   const previewPoint = insertionPoint ?? trackInsertion[0]?.point ?? (hover && hongKong ? roundPoint(hover.world) : hover?.world)
   const preview = previewPoint && (tool === 'move' || tool === 'station' && !hoveredStation)
@@ -456,11 +581,15 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   const dragging = gesture.current?.kind === 'edit' && gesture.current.moved ? gesture.current : undefined
   const closing = Boolean(hover && !moving && !dragging && closureAt(hover.world))
   const turnoutHit = pickingTurnout && hover && !moving ? turnoutAt(hover.world) : undefined
-  if (draft?.relocatingTurnout && turnoutHit) hoverDraft = { ...draft, turnout: turnoutHit.location }
-  else if (draft && hover && dragging?.station) hoverDraft = moveDraftStation(draft, dragging.station, hover.world)
-  else if (draft && hover && dragging?.control) hoverDraft = editControl(draft, dragging.control, hover.world)
+  if (drawing && draft?.relocatingTurnout && turnoutHit) hoverDraft = { ...draft, turnout: turnoutHit.location }
+  else if (drawing && draft && hover && dragging?.station) hoverDraft = moveDraftStation(draft, dragging.station, hover.world)
+  else if (drawing && draft && hover && dragging?.control) hoverDraft = editControl(draft, dragging.control, hover.world)
+  else if (drawing && draft?.localSection && hover && !moving && (draft.control || draft.redrawing)) {
+    hoverDraft = draft.control ? editControl(draft, draft.control, hover.world) :
+      setDraftSectionControls(draft, [...draft.controls[draft.localSection] ?? [], hover.world])
+  }
   else if (draft && closing && !oldDraftLine?.branches?.length) hoverDraft = closeDraft(draft, closureId!)
-  else if (draft && hover && !panning && !pickingTurnout && !closing &&
+  else if (drawing && draft && !draft.localSection && !draft.localStation && hover && !panning && !pickingTurnout && !closing &&
       (!draft.circular || draft.insertion !== undefined || draft.replacement !== undefined || draft.control) &&
       (draft.stops.length || hongKong && (draft.pending.length || draft.branch))) {
     const last = draft.pending.at(-1) ?? draftPosition(game, draft, draft.stops.at(-1)!)
@@ -485,7 +614,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   const drawnQuote = hoverQuote ?? draftQuote
   const drawnDraft = hoverDraft ?? draft
   const plannedStations = drawnQuote?.newStations.filter((station) => station.id !== ghostId) ?? emptyStations
-  const candidatePosition = draft && hover && (!hongKong || placingStation) && !panning && !draft.control && !hoveredStation && !dragging && !closing &&
+  const candidatePosition = drawing && draft && !draft.localSection && !draft.localStation && !draft.connection && hover && (!hongKong || placingStation) && !panning && !draft.control && !hoveredStation && !dragging && !closing &&
     (!draft.circular || draft.insertion !== undefined || draft.replacement !== undefined)
     ? roundPoint(hoverDraft?.proposed[ghostId] ?? hover.world) : undefined
   const candidateSiteError = candidatePosition && (hoverSiteError ?? stationSiteError(city, candidatePosition))
@@ -508,8 +637,8 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   const roadVisible = scale >= .49 * graphics[quality].streetScale && !moving
   const markerSize = hongKong ? 6.7 / scale : Math.max(6.5, 7.2 / scale)
   const districts = hongKong ? [] : cartography(city).districtDrawings
-  const hour = minuteOfDay(game.minute) / 60
-  const night = hour < 5 || hour >= 21 ? 0.16 : hour < 7 || hour >= 19 ? 0.07 : 0
+  const localHour = minuteOfDay(game.minute) / 60
+  const night = localHour < 5 || localHour >= 21 ? 0.16 : localHour < 7 || localHour >= 19 ? 0.07 : 0
   const chartColor = layerColors[layer]
   const scaleDistance = scale < .32 ? 200 : scale < 0.65 ? 100 : scale > 2 ? 25 : 50
   const stationLabels: Rect[] = []
@@ -545,12 +674,17 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
   const inspectedNode = inspectedStation && stationNetwork.get(inspectedStation.id)
   const inspectedLines = inspectedNode ? inspectedNode.services.map(({ lineId }) => lineById.get(lineId)!) : []
   const inspectedNames = inspectedStation && (drawnDraft?.stationNames?.[inspectedStation.id] ?? inspectedStation.names)
-  const snapId = tool === 'line' && !dragging && hoveredStation && !draft?.stops.includes(hoveredStation.id) &&
+  const snapId = drawing && !dragging && hoveredStation && !draft?.stops.includes(hoveredStation.id) &&
     !oldDraftLine?.stops.includes(hoveredStation.id) ? hoveredStation.id : undefined
   const moveCurves = moveQuote?.tracks ? [...moveQuote.tracks.values()].flat() : []
   const displayedRails = new Set(drawnQuote?.rows.flatMap(({ section }) => section.rails?.map((rail) => rail.id) ?? []))
   const affectedCurves = drawnQuote?.relocation?.changed && drawnQuote.relocation.game?.infrastructure ?
     [...drawnQuote.relocation.changed].filter((id) => !displayedRails.has(id)).map((id) => drawnQuote.relocation!.game!.infrastructure![id]) : []
+  const relocatedTrack = drawnQuote?.relocation?.game?.infrastructure && drawnQuote.relocation.changed ?
+    [...drawnQuote.relocation.changed].flatMap((id) => {
+      const section = drawnQuote.relocation!.game!.infrastructure![id]
+      return section && !displayedRails.has(id) ? [{ id, section, owners: owners.get(id) ?? [] }] : []
+    }) : []
   const curveSections = draft ? [...(drawnQuote?.rows.map(({ section }) => section) ?? []), ...affectedCurves] : moveCurves
   function nearestDraftPoint(point: Point) {
     let nearest: Point | undefined
@@ -563,24 +697,24 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
     return nearest
   }
 
-  function draftLabelY(point: Point, name: string, offset: number, anchor = 'middle') {
+  function draftLabelY(point: Point, name: string, offset: number, anchor = 'middle', reserveOnly = false) {
     if (!hongKong) return point.y + offset
     const nearby = nearestDraftPoint(point)
     const below = markerSize + 17 / scale
     const above = -markerSize - 9 / scale
     const preferred = nearby && nearby.y < point.y ? below : offset
-    const width = mapLabelWidth(name) / scale
+    const width = (mapLabelWidth(name) + 4) / scale
     const left = point.x - (anchor === 'start' ? 0 : anchor === 'end' ? width : width / 2)
     const right = left + width
-    for (const dy of [preferred, preferred > 0 ? above : below, above - 17 / scale, below + 17 / scale,
-      above - 34 / scale, below + 34 / scale]) {
+    for (const dy of [preferred, preferred > 0 ? above : below, above - 20 / scale, below + 20 / scale,
+      above - 40 / scale, below + 40 / scale, above - 60 / scale, below + 60 / scale]) {
       const y = point.y + dy
-      const top = y - 13 / scale, bottom = y + 3 / scale
+      const top = y - 16 / scale, bottom = y + 5 / scale
       if (stationLabels.some((box) => box.left < right && box.right > left && box.top < bottom && box.bottom > top)) continue
       stationLabels.push({ left, right, top, bottom })
       return y
     }
-    return point.y + preferred
+    return reserveOnly ? undefined : point.y + preferred
   }
 
   function waterEndMarkers(section: TrackSection) {
@@ -607,10 +741,11 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
       {!hongKong && <BaseMap city={city} development={game.growth} detail={roadVisible} flat={flat}/>}
       {night > 0 && <rect x={left} y={top} width={size.width / scale} height={size.height / scale} fill="#344c6b"
         opacity={night * graphics[quality].night} pointerEvents="none" />}
-      {hongKong ? <HongKongAnalysis layer={layer} hour={Math.floor(game.minute / 60)} stations={game.stations} served={reach.served}
+      {hongKong ? <HongKongAnalysis layer={layer} clock={analysisClock} unmet={layer === 'unmet' ? game.hongKong?.poorlyServed : undefined}
+        stations={game.stations} served={reach.served}
         zone={selected?.type === 'district' ? selected.id : undefined} station={selectedStation}
         preview={preview && !previewError ? previewPoint : undefined}/> :
-        layer !== 'standard' && layer !== 'congestion' && layer !== 'engineering' && layer !== 'employment' && layer !== 'flow' && <g pointerEvents="none">
+        (layer === 'population' || layer === 'demand' || layer === 'coverage' || layer === 'accessibility') && <g pointerEvents="none">
         {city.districts.map((area, i) => {
           const density = populationOf(area, game) / (area.radius[0] * area.radius[1]) * 0.92
           const values = {
@@ -633,11 +768,17 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
       {!hongKong && selected?.type === 'district' && <path pointerEvents="none" d={districts.find((area) => area.id === selected.id)?.land}
         fill="#2c8c76" fillOpacity="0.09" stroke="#2b7c6d" strokeDasharray="6 4" strokeWidth="2" />}
       <g className="rail-overlay" pointerEvents="none">
+        {builtControls.map(({ point, section, control }) => <rect key={section.id + control.key + control.index}
+          x={point.x - 3.5 / scale} y={point.y - 3.5 / scale} width={7 / scale} height={7 / scale}
+          transform={`rotate(45 ${point.x} ${point.y})`} fill="#fff8f4" stroke="#93575a" vectorEffect="non-scaling-stroke"/>)}
+        {links.filter(([, section]) => visibleTrack.has(section)).map(([id, section]) => <path key={id} d={sectionPath(section)}
+          data-testid="physical-connection" stroke="#547671" fill="none" strokeWidth="4" strokeDasharray="8 4 2 4"
+          strokeLinecap="round" vectorEffect="non-scaling-stroke"/>)}
         {visibleAlignments.map(({ line, sections, independent, allIndependent, path }) => {
           const highlight = highlightedLines.has(line.id)
-          const dim = draft ? draft.id === line.id ? draft.branch ? .88 : .24 : .56 : selectedStation && highlightedLines.size && !highlight ? .57 : 1
-          const daily = game.hongKong?.lineActivity[line.id]?.boarded ?? 0
-          const activeWidth = layer === 'flow' ? 2.6 + Math.min(11, Math.sqrt(daily / 110)) : highlight ? 7.5 : 5.6
+          const dim = drawing && draft ? connectionLine && highlight ? 1 : draft.id === line.id ? draft.branch ? .88 : draft.localSection ? .8 : .24 : .56 :
+            selectedStation && highlightedLines.size && !highlight ? .57 : 1
+          const activeWidth = highlight ? 7.5 : 5.6
           return <g key={line.id} opacity={dim * (line.suspended ? .58 : 1)} strokeLinecap="round" strokeLinejoin="round" fill="none">
             <path d={path} stroke="#f9fcf5" strokeWidth={highlight ? 12 : 9.5} vectorEffect="non-scaling-stroke" />
             {layer !== 'engineering' ? <path data-testid="committed-track" data-line={line.id} data-highlighted={highlight} d={path}
@@ -658,6 +799,12 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
             {layer !== 'engineering' && line.track.length > 0 && sections.filter(openEndOf).map((section) =>
               <path key={sectionKey(section.from, section.to)} d={sectionPath(section)} stroke="#fffff3" strokeOpacity=".87"
                 strokeDasharray="3 5" strokeWidth="1.45" vectorEffect="non-scaling-stroke"/>)}
+            {layer !== 'engineering' && independent.map((section) => {
+              const marine = marinePath(section)
+              return marine && <path key={sectionKey(section.from, section.to) + '-marine'} d={marine}
+                data-testid="marine-track" stroke="#f0fbff" strokeOpacity=".9" strokeDasharray="2 4"
+                strokeWidth="1.65" vectorEffect="non-scaling-stroke"/>
+            })}
             {draft?.id !== line.id && sections.flatMap(waterEndMarkers)}
             {line.branches?.filter((branch) => visibleTrack.has(branch.track[0])).map((branch) => {
               const at = branch.track[0].pieces[0].from
@@ -679,14 +826,52 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
             {lines.map((line, index) => <path key={line.id} d={bands[index]}
               stroke={line.color} strokeWidth={lane - (highlightedLines.has(line.id) ? 0 : .65)} vectorEffect="non-scaling-stroke"
               data-service={line.id} data-highlighted={highlightedLines.has(line.id)}/>)}
+            {marinePath(section) && <path d={marinePath(section)} data-testid="marine-track" stroke="#f0fbff"
+              strokeDasharray="2 4" strokeWidth="1.35" vectorEffect="non-scaling-stroke"/>}
           </g>
         })}
+        {railSections.filter(([, section]) => visibleTrack.has(section)).map(([id, section]) => {
+          const activity = game.hongKong?.segments?.[id]
+          if (!activity?.passengers) return null
+          const load = activity.seats ? activity.passengers / activity.seats : 0
+          return <path key={id} data-testid="section-passenger-flow" d={sectionPath(section)} fill="none" strokeLinecap="round"
+            stroke={layer === 'flow' ? layerColors.flow : load > .72 ? '#b3413a' : load > .35 ? '#df9c44' : '#377e62'}
+            strokeOpacity=".84" strokeWidth={4 + Math.min(11, Math.sqrt(activity.passengers / 120))} vectorEffect="non-scaling-stroke"/>
+        })}
+        {throughPreview && <g data-testid="through-map-preview" fill="none" strokeLinecap="round">
+          <path d={throughPreview.sections.map(sectionPath).join('')} stroke="#fffef7" strokeWidth="10" opacity=".82" vectorEffect="non-scaling-stroke"/>
+          <path d={throughPreview.sections.map(sectionPath).join('')} stroke={throughPreview.color} strokeWidth="5"
+            strokeDasharray="7 4" vectorEffect="non-scaling-stroke"/>
+        </g>}
+        {relocatedTrack.map(({ id, section, owners }) => <g key={id} data-testid="relocated-track-preview">
+          <path d={sectionPath(section)} fill="none" stroke="#fffef5" strokeWidth="8" strokeOpacity=".72" vectorEffect="non-scaling-stroke"/>
+          {(owners.length ? owners.map((entry) => entry.color) : ['#547671']).map((color, index, colors) =>
+            <path key={index} d={colors.length === 1 ? sectionPath(section) :
+              offsetTrackPath(section.pieces, (index - (colors.length - 1) / 2) * 2.8 / scale)}
+            fill="none" stroke={color} strokeWidth={colors.length === 1 ? 4.6 : 2.8} strokeDasharray="7 4" vectorEffect="non-scaling-stroke"/>)}
+        </g>)}
         {draft && <g fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="5.5">
-          {drawnQuote?.rows.map(({ section, radius, added, reused }) => <path key={sectionKey(section.from, section.to)}
-            data-testid={added ? 'planned-track' : undefined} d={trackPath(section.pieces)}
-            stroke={draft.branch ? branchColor : added && radiusStatus(radius, hongKong) === 'invalid' ? trackColors.invalid : draft.color}
+          {gapTracks.filter((section) => !draft.redrawing || draft.localSection !== sectionKey(section.from, section.to)).map((section) =>
+            <path key={sectionKey(section.from, section.to)} data-testid="draft-gap-track" d={sectionPath(section)} stroke={trackColors.invalid}
+              opacity=".72" strokeWidth="2.4" strokeDasharray="2 8" vectorEffect="non-scaling-stroke"/>)}
+          {drawnQuote?.rows.filter(({ section, added }) => draft.kind !== 'edit' || added ||
+            !draft.localSection || sectionKey(section.from, section.to) === draft.localSection).map(({ section, added, reused }) => <g key={sectionKey(section.from, section.to)}>
+            {(draft.localSection === sectionKey(section.from, section.to) || drawnQuote.issues.some((issue) =>
+              issue.from === section.from && issue.to === section.to)) && <path d={sectionPath(section)}
+              stroke={drawnQuote.issues.some((issue) => issue.from === section.from && issue.to === section.to) ? trackColors.invalid : '#f8fff2'}
+              opacity=".72" strokeWidth="10" strokeDasharray="3 3" vectorEffect="non-scaling-stroke"/>}
+            {draft.branch && branchStatus !== 'good' && <path d={sectionPath(section)} stroke={branchColor}
+              strokeWidth="9.5" strokeOpacity=".55" vectorEffect="non-scaling-stroke"/>}
+            <path
+            data-testid={added ? 'planned-track' : undefined} d={sectionPath(section)}
+            stroke={draft.color}
             strokeDasharray={reused ? '3 4' : added && !draft.branch ? '10 5' : undefined} opacity={draft.branch ? .74 : added || reused ? 1 : 0.65}
-            data-reused={reused ? 'true' : undefined} vectorEffect="non-scaling-stroke" />)}
+            data-reused={reused ? 'true' : undefined} vectorEffect="non-scaling-stroke" />
+            {marinePath(section) && <path d={marinePath(section)} data-testid="marine-preview" stroke="#edfbff"
+              strokeDasharray="2 4" strokeWidth="1.5" vectorEffect="non-scaling-stroke"/>}
+          </g>)}
+          {draft.connection && selectedLine && <circle cx={draft.connection.point.x} cy={draft.connection.point.y}
+            r={10 / scale} stroke={selectedLine.color} strokeWidth="2.4" vectorEffect="non-scaling-stroke"/>}
           {turnoutQuote && <TurnoutPreview quote={turnoutQuote} scale={scale} color={branchColor}/>}
           {turnoutHit && !turnoutQuote && <circle cx={turnoutHit.point.x} cy={turnoutHit.point.y} r={6 / scale}
             fill="#fffef6" stroke={lineById.get(turnoutHit.lineId)?.circular ? trackColors.invalid : trackColors.good}
@@ -696,7 +881,7 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
             strokeWidth="2.6" vectorEffect="non-scaling-stroke" data-testid="loop-snap"/>}
           {hongKong && !drawnQuote?.rows.length && draft.pending.length > 0 && <circle cx={draft.pending[0].x}
             cy={draft.pending[0].y} r={6 / scale} fill="#fffff5" stroke={draft.color} strokeWidth="2" vectorEffect="non-scaling-stroke"/>}
-          {handles.map(({ point, key, index }) => {
+          {(drawing || tool === 'demolish' || tool === 'modify' ? handles : []).map(({ point, key, index }) => {
             const activeControl = dragging?.control ?? draft.control
             const active = activeControl?.key === key && activeControl.index === index
             const shown = active ? hover?.world ?? point : point
@@ -712,29 +897,39 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
             const name = station ? stationLabel(game, station, t) : stationNameAt(game, point, t)
             const nearby = hongKong ? nearestDraftPoint(point) : undefined
             const radius = nearby ? clamp((distance(nearby, point) - 2 / scale) / 2, 2 / scale, markerSize) : markerSize
-            return <g key={id} data-testid="proposed-station" transform={'translate(' + point.x + ' ' + point.y + ')'}>
+            return <g key={id} data-testid="proposed-station" data-id={id} transform={'translate(' + point.x + ' ' + point.y + ')'}>
               <circle r={radius} fill="#fffff8" stroke={draft.color} strokeWidth={radius === markerSize ? '2.3' : '1.6'} vectorEffect="non-scaling-stroke"/>
+              {drawnQuote?.issues.some((issue) => issue.station === id) && <circle r={radius + 3 / scale} stroke={trackColors.invalid}
+                strokeWidth="1.6" strokeDasharray="3 2" vectorEffect="non-scaling-stroke"/>}
               {radius * scale >= 4.8 && <text y={0.55 / scale} textAnchor="middle" dominantBaseline="central" fontSize={9.5 / scale}
                 fill={draft.color} className="station-order">{index + 1}</text>}
-              <text y={draftLabelY(point, name, -markerSize - 9 / scale) - point.y} textAnchor="middle" className="station-name"
+              <text y={draftLabelY(point, name, -markerSize - 9 / scale)! - point.y} textAnchor="middle" className="station-name"
                 fontSize={12 / scale} vectorEffect="non-scaling-stroke" data-testid="draft-station-name">{name}</text>
             </g>
           })}
           {ghostStation && <circle cx={ghostStation.x} cy={ghostStation.y}
             r={markerSize} className={candidateSiteError || hoverQuote?.error && hoverQuote.error !== 'needsStops' ? 'ghost-station invalid' : 'ghost-station'}
+            style={draft.branch ? { stroke: draft.color } : undefined}
             vectorEffect="non-scaling-stroke" data-testid="draft-station-preview-marker"/>}
+        </g>}
+        {removal && <g data-testid="demolition-preview" fill="none" stroke={trackColors.invalid} pointerEvents="none">
+          {removalSections.flatMap((section, index) => section ? <path key={index} d={sectionPath(section)}
+            strokeWidth="9" opacity=".63" vectorEffect="non-scaling-stroke"/> : [])}
+          {removalPoint && <circle cx={removalPoint.x} cy={removalPoint.y} r={13 / scale}
+            strokeWidth="3" vectorEffect="non-scaling-stroke"/>}
         </g>}
         {hongKong && curveSections.flatMap((section, sectionIndex) => trackCurves(section.pieces).map((curve, index) => {
           const restricted = curve.radius < ENGINEERING.restrictedRadius
           const value = curveRadiusText(curve.radius, ENGINEERING.restrictedRadius, locale)
           const label = t(restricted ? 'service.restrictedCurve' : 'service.curveRadius', { value })
           const text = value + ' m'
+          const labelY = draftLabelY(curve.point, text, (index % 2 ? 17 : -12) / scale, 'middle', true)
           return <g key={sectionIndex + ':' + index} data-testid="curve-radius" data-radius={curve.radius} data-restricted={restricted}>
             <title>{label}</title>
-            {restricted && <path d={trackPath(curve.pieces)} fill="none" stroke={draft?.branch ? branchColor : trackColors.restricted} strokeWidth="4.2"
+            {restricted && !draft?.branch && <path d={trackPath(curve.pieces)} fill="none" stroke={trackColors.restricted} strokeWidth="4.2"
               strokeLinecap="round" vectorEffect="non-scaling-stroke"/>}
-            <text x={curve.point.x} y={draftLabelY(curve.point, text, (index % 2 ? 17 : -12) / scale)} textAnchor="middle"
-              fontSize={11 / scale} className={'station-name curve-label' + (restricted ? ' restricted' : '')}>{text}</text>
+            {labelY !== undefined && <text x={curve.point.x} y={labelY} textAnchor="middle"
+              fontSize={11 / scale} className={'station-name curve-label' + (restricted ? ' restricted' : '')}>{text}</text>}
           </g>
         }))}
         {visibleTrains.map(({ train, line, station }) =>
@@ -843,9 +1038,10 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
         t('engineering.limit') + ' ' + t('train.kmh', { value: number(Math.min(curveSpeedKmh(minimumRadius(engineeringHit.section.pieces)),
           inspectionMethod ? HKD.methods[inspectionMethod].speedKmh : Infinity), locale) })}</span>
     </div>}
-    {draft && draftQuote && <DrawControls game={game} draft={draft} quote={draftQuote} preview={hoverQuote} closing={closing}
+    {tool === 'line' && draft && draftQuote && <DrawControls game={game} draft={draft} quote={draftQuote} preview={hoverQuote} closing={closing}
       choose={chooseDraftLine} changeBuildType={changeBuildType} commit={commitLine} cancel={cancelDraft} smooth={smooth} toggleControl={toggleControl}
-      setPlacement={setDraftPlacement} changeMethod={draftMethod}/>}
+      setPlacement={setDraftPlacement} changeMethod={draftMethod} schedule={scheduleDraft} edit={editPlan} discard={discardDraft}
+      repair={applySection} resume={resumeDraft}/>}
     {selected?.type === 'train' && trains.filter(({ train }) => train.id === selected.id).map(({ train, point }) =>
       <div key={train.id} className="map-train-label" style={{ left: (point.x - left) * scale, top: (point.y - top) * scale }}>{trainCode(train)}</div>)}
   </div>

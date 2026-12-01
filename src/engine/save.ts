@@ -1,4 +1,5 @@
 import { citiesList } from './city.ts'
+import { LEGACY_EPOCH } from './calendar.ts'
 import { headAnchor, legacyTrack, tailAnchor } from './alignment.ts'
 import { blankTotals, HKD, trackMethods } from './economy.ts'
 import { distance } from './geometry.ts'
@@ -7,12 +8,13 @@ import { pairsOf } from './network.ts'
 import { refreshBranches, resolveRails, synchronizeRails } from './rails.ts'
 import { routeFor } from './services.ts'
 import { blankOperations, SAVE_VERSION } from './simulation.ts'
+import { emptyModes } from './reports.ts'
 import { pieceLength, pointOnPiece } from './track.ts'
-import type { GameState, Layer, Point, TrackSection } from './types.ts'
+import type { ConstructionWorks, GameState, Layer, Point, TrackSection } from './types.ts'
 
 export const SAVE_KEY = 'metrolab.save'
 export const SETTINGS_KEY = 'metrolab.settings'
-export const layers: Layer[] = ['standard', 'population', 'employment', 'demand', 'coverage', 'flow', 'congestion', 'accessibility', 'engineering']
+export const layers: Layer[] = ['standard', 'population', 'employment', 'demand', 'coverage', 'stationFlow', 'flow', 'congestion', 'unmet', 'accessibility', 'engineering']
 export type Locale = 'en' | 'zh-HK'
 export const graphicsQualities = ['low', 'medium', 'high', 'ultra'] as const
 export type GraphicsQuality = typeof graphicsQualities[number]
@@ -24,7 +26,7 @@ export interface Settings {
   graphics?: GraphicsQuality
   monitor?: boolean
 }
-export interface SaveSlot { savedAt: string; game: GameState }
+export interface SaveSlot { savedAt: string; game: GameState; planning?: unknown }
 
 type StorageIO = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
@@ -63,12 +65,14 @@ function write(storage: StorageIO, key: string, value: unknown) {
   }
 }
 
-export function saveGame(storage: StorageIO, game: GameState, at = new Date()) {
-  const slot = { savedAt: at.toISOString(), game }
+export function saveGame(storage: StorageIO, game: GameState, at = new Date(), planning?: unknown) {
+  const slot: SaveSlot = { savedAt: at.toISOString(), game, ...(planning === undefined ? {} : { planning }) }
   return write(storage, SAVE_KEY, slot) ? slot : undefined
 }
 
 const validPoint = (point: Point) => Number.isFinite(point?.x) && Number.isFinite(point?.y)
+const validWorks = (works?: ConstructionWorks) => !works || Number.isFinite(works.start) && Number.isFinite(works.end) &&
+  works.start >= 0 && works.end > works.start
 
 function validSection(section: TrackSection, from: string, to: string, start?: Point, end?: Point) {
   return section.from === from && section.to === to && Array.isArray(section.controls) && section.controls.every(validPoint) &&
@@ -104,10 +108,12 @@ function validGame(game: GameState, requireTrack: boolean) {
       new Set(line.stops).size === line.stops.length && line.stops.every((id) => stationIds.has(id)) &&
       typeof line.name === 'string' && /^#[a-f\d]{6}$/i.test(line.color) && Number.isFinite(line.releaseAt) &&
       Number.isFinite(line.headway) && line.headway > 0 &&
+      validWorks(line.works) &&
       (!line.routeReleases || Object.values(line.routeReleases).every(Number.isFinite)) &&
       (line.branches === undefined || Array.isArray(line.branches) && (!line.branches.length || hongKong && !line.circular) &&
         new Set(line.branches.map((branch) => branch?.id)).size === line.branches.length && line.branches.every((branch) =>
           branch && /^branch-\d+$/.test(branch.id) && typeof branch.junction === 'string' &&
+          validWorks(branch.works) &&
           (branch.direction === 1 || branch.direction === -1) && Number.isFinite(branch.builtCost) && branch.builtCost >= 0 &&
           Array.isArray(branch.stops) && branch.stops.length > 0 && branch.stops.every((id) => stationIds.has(id)))) &&
       (!hongKong || line.fare === undefined || Number.isInteger(line.fare) && line.fare >= HKD.minimumFare && line.fare <= HKD.maximumFare)) &&
@@ -146,6 +152,18 @@ function restoreRails(game: GameState) {
   const restore = (section: TrackSection) => Array.isArray(section.rails) && section.rails.every((rail) =>
     typeof rail?.id === 'string' && (rail.direction === 1 || rail.direction === -1))
     ? resolveRails(infrastructure, section.rails, section.from, section.to) : undefined
+  if (game.connections !== undefined) {
+    if (!game.connections || typeof game.connections !== 'object' || Array.isArray(game.connections)) return false
+    for (const [id, section] of Object.entries(game.connections)) {
+      if (!section || !Object.hasOwn(infrastructure, id) || !section.rails?.some((rail) => rail?.id === id)) return false
+      const link = restore(section)
+      if (!link) return false
+      game.connections[id] = link
+    }
+  }
+  if (game.archivedLines !== undefined && (!Array.isArray(game.archivedLines) || game.archivedLines.some((entry) =>
+    !entry?.line || typeof entry.line.id !== 'string' || typeof entry.line.name !== 'string' ||
+    !Number.isFinite(entry.mergedAt) || typeof entry.into !== 'string'))) return false
   for (const line of game.lines) {
     const track = line.track.map(restore)
     if (track.some((section) => !section)) return false
@@ -188,11 +206,15 @@ export function loadGame(storage: StorageIO): SaveSlot | undefined {
       game.version = 4
     }
     if (slot.game.version === 3) slot.game.version = 4
-    if (![4, 5, SAVE_VERSION].includes(slot.game.version) || !validGame(slot.game, true)) return undefined
+    if (![4, 5, 6, SAVE_VERSION].includes(slot.game.version) || !validGame(slot.game, true)) return undefined
+    if (slot.game.version < 7) slot.game.calendarStart ??= LEGACY_EPOCH
+    if (slot.game.calendarStart !== undefined && (typeof slot.game.calendarStart !== 'string' ||
+      !/^\d{4}-\d\d-\d\d$/.test(slot.game.calendarStart) || !Number.isFinite(Date.parse(slot.game.calendarStart)))) return undefined
     slot.game.stationActivity ??= {}
     if (slot.game.cityId === HONG_KONG) {
       const game = slot.game as GameState
       game.hongKong ??= blankOperations()
+      game.hongKong.alternatives = { ...emptyModes(), ...game.hongKong.alternatives }
       if (game.version === 4) {
         game.infrastructure = {}
         for (const line of game.lines) {

@@ -2,10 +2,12 @@ import { sectionAt } from './alignment.ts'
 import { DWELL, nextStop, TRAIN_SPEED, trainLoad } from './network.ts'
 import { HKD, lineActivity, post, postExpense } from './economy.ts'
 import { isPeak } from './hongKongDemand.ts'
+import { priceScale } from './hkHistory.ts'
 import { admitGroup, trackStationActivity } from './passengers.ts'
 import { routeFor, serviceKey } from './services.ts'
 import { motionAt, nearestOnTrack, pointOnTrack, timeAtDistance, trackProfile } from './track.ts'
 import type { GameState, Line, PassengerGroup, Station, TrackSection, Train } from './types.ts'
+import { serviceOpen } from './works.ts'
 
 export const CAPACITY = 96
 const OPERATING_COST = 85
@@ -61,10 +63,14 @@ function board(game: GameState, train: Train, stationId: string) {
     }
     const boarded = Math.min(seats, group.count)
     trackStationActivity(game, stationId, 'boarded', boarded)
+    if (game.hongKong) {
+      game.hongKong.waitMinutes = (game.hongKong.waitMinutes ?? 0) + (game.minute - group.readyAt) * boarded
+      game.hongKong.boardings = (game.hongKong.boardings ?? 0) + boarded
+    }
     const stats = lineActivity(game, train.lineId)
     if (stats) {
       stats.boarded += boarded
-      if (isPeak(game.minute)) stats.peak += boarded
+      if (isPeak(game)) stats.peak += boarded
     }
     train.loads.push({ ...group, count: boarded })
     seats -= boarded
@@ -78,7 +84,7 @@ export function operateTrains(game: GameState, elapsed: number) {
   for (const train of game.trains) {
     if (!train.active) continue
     const line = lines.get(train.lineId)
-    if (!line || line.suspended) continue
+    if (!line || !serviceOpen(line, game.minute, train.routeId)) continue
     const route = routeFor(line, train.routeId)
     if (!route) continue
     const timeBefore = train.remaining
@@ -88,7 +94,7 @@ export function operateTrains(game: GameState, elapsed: number) {
       const profile = trackProfile(section, train.speed, train.direction)
       const before = motionAt(profile, profile.duration * (1 - timeBefore / train.duration)).offset
       const after = motionAt(profile, profile.duration * (1 - train.remaining / train.duration)).offset
-      postExpense(game, Math.max(0, Math.round((after - before) / 100 * HKD.travelCostKm)), line.id)
+      postExpense(game, Math.max(0, Math.round((after - before) / 100 * HKD.travelCostKm * priceScale(game))), line.id)
     }
     if (train.remaining > 0) continue
     if (train.phase === 'travel') {
@@ -111,7 +117,15 @@ export function operateTrains(game: GameState, elapsed: number) {
     const stats = lineActivity(game, line.id)
     if (stats) {
       stats.departures++
-      if (isPeak(game.minute)) stats.load = Math.max(stats.load, trainLoad(train) / train.capacity)
+      const passengers = trainLoad(train)
+      if (isPeak(game)) stats.load = Math.max(stats.load, passengers / train.capacity)
+      const segments = game.hongKong!.segments ??= {}
+      for (const ref of section.rails ?? []) {
+        const counts = segments[ref.id] ??= { passengers: 0, seats: 0, peak: 0 }
+        counts.passengers += passengers
+        counts.seats += train.capacity
+        counts.peak = Math.max(counts.peak, passengers / train.capacity)
+      }
     }
     if (train.at === 0) {
       const release = game.minute + line.headway

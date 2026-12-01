@@ -24,7 +24,7 @@ const StationMark = memo(function StationMark({ id, point, name, services, lineI
     data-interchange={kind === 'interchange'} data-highlighted={highlighted} data-snap={snap} data-lines={lineIds}
     transform={`translate(${point.x} ${point.y}) scale(${size})`}>
     <desc id={'station-services-' + id}>{services}</desc>
-    {layer === 'flow' && boarded > 0 && <circle r={12 + Math.min(18, Math.sqrt(boarded / 35))}
+    {layer === 'stationFlow' && boarded > 0 && <circle r={12 + Math.min(18, Math.sqrt(boarded / 35))}
       fill={chartColor} opacity=".28" stroke={chartColor} strokeWidth="1"/>}
     {layer === 'congestion' && pressure > 0 && <circle r={22 + pressure * 36}
       fill={chartColor} opacity={.18 + pressure * .33} stroke={chartColor} strokeWidth="1.6"/>}

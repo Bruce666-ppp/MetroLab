@@ -46,10 +46,34 @@ async function screen(page, point) {
   }, point)
 }
 
-async function clickMap(page, point, shift = false) {
+async function clickMap(page, point, shift = false, chooseNewLine = true) {
   const xy = await screen(page, point)
   if (shift) await page.keyboard.down('Shift')
   try { await page.mouse.click(xy.x, xy.y) } finally { if (shift) await page.keyboard.up('Shift') }
+  const connection = page.getByTestId('construction-connection')
+  if (chooseNewLine && await connection.isVisible()) {
+    await connection.getByRole('button', { name: /New line|新建線路/ }).click()
+  }
+}
+
+async function review(page) {
+  const finish = page.getByTestId('finish-drawing')
+  const confirm = page.getByTestId('confirm-construction')
+  if (!await confirm.isVisible()) {
+    await finish.click()
+    await confirm.waitFor()
+  }
+  return confirm
+}
+
+async function build(page) {
+  await (await review(page)).click()
+}
+
+async function discard(page) {
+  await review(page)
+  await dock(page).getByRole('button', { name: 'Discard draft', exact: true }).click()
+  await exact(page.getByRole('dialog'), 'Discard draft').click()
 }
 
 async function moveMap(page, point) {
@@ -119,7 +143,7 @@ async function verifyStationNetwork() {
   }))
   await screenshot(page, 'hong-kong-drawing-stations-zh')
   await page.getByLabel('線路名稱', { exact: true }).fill('Island Five')
-  await exact(dock(page), '確認建造').click()
+  await build(page)
   assert.deepEqual(await stations(page).evaluateAll((markers) => markers.map((marker) => marker.getAttribute('aria-label'))), namesZh)
   await exact(page, 'English').click()
   await exact(page, 'Network').click()
@@ -146,7 +170,7 @@ async function verifyStationNetwork() {
   await clickMap(page, nearHub)
   await clickMap(page, [814.6, 914])
   await page.getByLabel('Line name', { exact: true }).fill('Exhibition Link')
-  await dock(page).getByRole('button', { name: 'Build alignment' }).click()
+  await build(page)
   assert.equal(await stations(page).count(), 6)
   assert.equal(await station('Wan Chai').getAttribute('data-id'), hubId)
   assert.equal(await station('Wan Chai').getAttribute('data-station-kind'), 'interchange')
@@ -268,7 +292,7 @@ async function verifyTopology() {
   await dock(page).getByText('Close the line to form a loop.').waitFor()
   await clickMap(page, loop[0])
   assert.equal(await map(page).getByTestId('draft-station-name').count(), 4)
-  await exact(dock(page), 'Build alignment').click()
+  await build(page)
   let saved = await save(page)
   const ring = saved.lines[0]
   assert.equal(ring.circular, true)
@@ -291,24 +315,23 @@ async function verifyTopology() {
   await dock(page).getByTestId('construction-type').selectOption('branch')
   await dock(page).getByTestId('branch-owner').selectOption(ring.id)
   await dock(page).getByText('Loop lines do not support branches. Choose New line.').waitFor()
-  assert.ok(await exact(dock(page), 'Build branch').isDisabled())
-  await page.keyboard.press('Escape')
+  assert.ok(await (await review(page)).isDisabled())
+  await discard(page)
 
   const corridor = [[642.7, 913.5], [785.4, 958.6], [981.8, 906.7]]
   await exact(page, 'Draw line').click()
   for (const point of corridor) await clickMap(page, point)
-  await exact(dock(page), 'Build alignment').click()
+  await build(page)
   saved = await save(page)
   const main = saved.lines[1], through = main.track[1]
   const location = { from: through.from, to: through.to, offset: trackLength(through.pieces) * .45 }
   const turnout = pointOnTrack(through.pieces, location.offset)
   const turnoutPoint = [turnout.x, turnout.y]
   await exact(page, 'Draw line').click()
-  await dock(page).getByTestId('construction-type').selectOption('branch')
-  await dock(page).getByTestId('branch-owner').selectOption(main.id)
-  await moveMap(page, turnoutPoint)
-  await map(page).getByTestId('turnout-snap').waitFor()
-  await clickMap(page, turnoutPoint)
+  await clickMap(page, turnoutPoint, false, false)
+  const connection = page.getByTestId('construction-connection')
+  await connection.waitFor()
+  await connection.getByRole('button', { name: 'Branch line', exact: true }).click()
   const preview = page.getByTestId('turnout-preview')
   await moveMap(page, [905, 909])
   await dock(page).getByText('Speed restriction required on this branch.').waitFor()
@@ -328,9 +351,10 @@ async function verifyTopology() {
   assert.notEqual(await map(page).getByTestId('planned-track').first().getAttribute('d'), before)
   await moveMap(page, [888, 976])
   await dock(page).getByText(/turnout is too sharp/).waitFor()
-  assert.ok(await exact(dock(page), 'Build branch').isDisabled())
+  assert.ok(await (await review(page)).isDisabled())
+  await exact(dock(page), 'Continue drawing').click()
   await clickMap(page, [905, 909])
-  await exact(dock(page), 'Build branch').click()
+  await build(page)
   saved = await save(page)
   const branch = saved.lines[1].branches[0]
   assert.equal(saved.lines.length, 2)
@@ -347,8 +371,8 @@ async function verifyTopology() {
   await exact(page, 'Move turnout').click()
   const newPoint = pointOnTrack(through.pieces, location.offset - 9)
   await clickMap(page, [newPoint.x, newPoint.y])
-  assert.ok(await exact(dock(page), 'Save changes').isEnabled())
-  await exact(dock(page), 'Save changes').click()
+  assert.ok(await (await review(page)).isEnabled())
+  await build(page)
   const edited = await save(page)
   assert.notEqual(edited.lines[1].branches[0].junction, branch.junction)
   await exact(page, 'Undo').click()
@@ -367,7 +391,7 @@ async function verifyTopology() {
   assert.equal(saved.stations.length, 8)
   await page.locator('.inspector').getByRole('button', { name: 'Back', exact: true }).click()
   await page.locator('.inspector .entity-row').filter({ hasText: 'M1' }).first().click()
-  await page.locator('summary').filter({ hasText: 'Remove track section' }).click()
+  await page.locator('summary').filter({ hasText: 'Track section' }).click()
   await page.getByLabel('Track section', { exact: true }).selectOption(String(ring.track.length - 1))
   await exact(page, 'Remove track section').click()
   await exact(page.getByRole('dialog'), 'Confirm').click()
@@ -447,17 +471,17 @@ async function verifyExistingGame() {
   }))
   await screenshot(page, 'hong-kong-station-names')
   await exact(page, 'English').click()
-  await page.keyboard.press('Escape')
+  await discard(page)
   await exact(page, 'Draw line').click()
   await trackControls(page).click()
   for (const point of [westShore, harbourBend, offshoreEnd]) await clickMap(page, point)
   await dock(page).getByText(harbourWarning, { exact: false }).waitFor()
   await page.getByTestId('water-alignment-end').waitFor()
-  assert.ok(await exact(dock(page), 'Build track only').isDisabled())
+  assert.ok(await (await review(page)).isDisabled())
   assert.equal(await page.getByTestId('committed-track').count(), 0)
   assert.equal(await page.getByTestId('metric-budget').innerText(), startupBudget)
   await screenshot(page, 'hong-kong-water-end')
-  await page.keyboard.press('Escape')
+  await discard(page)
   await exact(page, 'Draw line').click()
   await moveMap(page, central)
   await hoverName(page).filter({ hasText: /^Central$/ }).waitFor()
@@ -486,7 +510,9 @@ async function verifyExistingGame() {
   await clickMap(page, tsimShaTsui, true)
   assert.equal(await page.getByTestId('proposed-station').count(), 2)
   assert.deepEqual(await page.getByTestId('draft-station-name').allTextContents(), ['Central', 'Tsim Sha Tsui'])
-  assert.ok(await dock(page).getByRole('button', { name: 'Build alignment' }).isDisabled())
+  assert.ok(await (await review(page)).isDisabled())
+  await exact(dock(page), 'Continue drawing').click()
+  await exact(page, 'Reset map view').click()
   await dock(page).getByLabel('Construction method').selectOption('underground')
   await exact(dock(page), 'Add stations').click()
   await exact(page, '繁中').click()
@@ -501,14 +527,14 @@ async function verifyExistingGame() {
   assert.match(await budget.innerText(), /Budget after confirmation/)
   await ready(page)
   await screenshot(page, 'hong-kong-construction')
-  await dock(page).getByRole('button', { name: 'Build alignment' }).click()
+  await build(page)
   assert.notEqual(await page.getByTestId('metric-budget').innerText(), startupBudget)
   assert.deepEqual(await stations(page).evaluateAll((items) => items.map((item) => item.getAttribute('aria-label'))), ['Central', 'Tsim Sha Tsui'])
   assert.equal(await page.getByTestId('committed-track').count(), 1)
 
   await page.getByRole('button', { name: /Buy a train/ }).click()
   await page.getByRole('button', { name: /Buy a train/ }).click()
-  await page.getByLabel('Base fare per line · HKD').fill('14')
+  await page.getByLabel('Base fare per line · HKD').fill('3')
   await page.locator('.fare-form').getByRole('button', { name: 'Confirm' }).click()
   await exact(page, 'Suspend service').click()
   assert.equal(await page.getByTestId('map-train').count(), 0)
@@ -521,8 +547,8 @@ async function verifyExistingGame() {
   let stored = await save(page)
   assert.equal(stored.cityId, 'hong-kong')
   assert.equal(stored.version, SAVE_VERSION)
-  assert.equal(stored.lines[0].fare, 14)
-  assert.equal(stored.today.fares, 14 * stored.today.arrived)
+  assert.equal(stored.lines[0].fare, 3)
+  assert.equal(stored.today.fares, 3 * stored.today.arrived)
   assert.equal(stored.today.subsidy, 0)
 
   await exact(page, 'Build station').click()
@@ -546,7 +572,9 @@ async function verifyExistingGame() {
     await hoverName(page).filter({ hasText: /^Wong Tai Sin$/ }).waitFor()
     assert.equal(await stations(page).filter({ hasText: 'Kennedy Town' }).locator('.station-name').textContent(), 'Kennedy Town')
   } finally { await page.mouse.up() }
-  await page.keyboard.press('Escape')
+  await map(page).focus()
+  await page.keyboard.press('Enter')
+  await discard(page)
   await hoverName(page).waitFor({ state: 'hidden' })
 
   await exact(page, 'Draw line').click()
@@ -555,7 +583,7 @@ async function verifyExistingGame() {
   await clickMap(page, finish)
   assert.equal(await page.getByTestId('proposed-station').count(), 0)
   assert.equal(await page.getByTestId('draft-stop-count').innerText(), '0 stations')
-  await exact(dock(page), 'Build track only').click()
+  await build(page)
   assert.equal(await stations(page).count(), 3)
   await page.getByText('Add at least two stations to run trains on this alignment.').waitFor()
   const trackOnly = (await save(page)).lines[1]
@@ -632,7 +660,7 @@ async function verifyExistingGame() {
   await exact(repair, 'Edit line').click()
   await clickMap(repair, offshoreEnd)
   await clickMap(repair, kowloonShore)
-  await dock(repair).getByRole('button', { name: 'Build alignment' }).click()
+  await build(repair)
   await repair.getByTestId('water-alignment-end').waitFor({ state: 'hidden' })
   assert.equal(await repair.getByTestId('committed-track').count(), 1)
   assert.equal(await stations(repair).count(), 0)
@@ -641,7 +669,7 @@ async function verifyExistingGame() {
   await trackControls(repair).click()
   await clickMap(repair, [346, 865])
   await clickMap(repair, [365, 865])
-  await exact(dock(repair), 'Build track only').click()
+  await build(repair)
   await exact(repair, 'Build station').click()
   await moveMap(repair, [350, 852])
   await repair.locator('.map-build-tip.invalid').getByText('Stations must be built on land.').waitFor()
@@ -664,20 +692,20 @@ async function verifyExistingGame() {
   await clickMap(sharing, centralMtr, true)
   await clickMap(sharing, admiraltyMtr, true)
   await sharing.getByLabel('Line name', { exact: true }).fill('Island Spine')
-  await dock(sharing).getByRole('button', { name: 'Build alignment' }).click()
+  await build(sharing)
   await stations(sharing).filter({ hasText: 'Central' }).first().focus()
   const services = sharing.getByTestId('station-services')
   await services.getByText('中環', { exact: true }).waitFor()
   await services.getByText('Island Spine', { exact: true }).waitFor()
 
   await exact(sharing, 'Draw line').click()
-  await clickMap(sharing, [657.3, 914], true)
+  await clickMap(sharing, [640, 898], true)
   await sharing.getByRole('dialog').getByRole('heading', { name: 'Central already exists' }).waitFor()
   await exact(sharing, 'Use existing station').click()
   await clickMap(sharing, admiraltyMtr)
   await sharing.getByLabel('Line name', { exact: true }).fill('Harbour Connector')
   assert.equal(await sharing.getByTestId('track-reuse-select').count(), 1)
-  await dock(sharing).getByRole('button', { name: 'Build alignment' }).click()
+  await build(sharing)
   assert.equal(await sharing.getByTestId('shared-track').count(), 0)
   assert.equal(await sharing.locator('[data-testid="map-station"][data-interchange="true"]').count(), 2)
   const independent = await save(sharing)
@@ -687,13 +715,13 @@ async function verifyExistingGame() {
   const reuseValue = await reuse.locator('option').nth(1).getAttribute('value')
   assert.ok(reuseValue)
   await reuse.selectOption(reuseValue)
-  assert.match(await sharing.locator('.build-total').innerText(), /HKD\s*0/)
+  await sharing.getByTestId('construction-budget').getByText('Demolition cost').waitFor()
   await sharing.getByTestId('construction-budget').getByText('Reused track length').waitFor()
   await sharing.getByTestId('construction-budget').getByText('Added operating cost per hour (one train)').waitFor()
-  await exact(sharing, 'Save changes').click()
+  await build(sharing)
   await sharing.getByTestId('shared-track').waitFor()
   assert.equal(await sharing.locator('[data-testid="map-station"][data-highlighted="true"]').count(), 2)
-  assert.equal((await save(sharing)).funds, independent.funds)
+  assert.ok((await save(sharing)).funds < independent.funds)
   await clickMap(sharing, [675, 927])
   const sharedPanel = sharing.getByTestId('shared-track-panel')
   await sharedPanel.waitFor()
@@ -703,7 +731,7 @@ async function verifyExistingGame() {
   await exact(sharing, 'Edit line').click()
   await clickMap(sharing, wanChaiMtr, true)
   await clickMap(sharing, branchControl)
-  await exact(sharing, 'Save changes').click()
+  await build(sharing)
   const beforeEdit = await save(sharing)
   const centralId = beforeEdit.stations.find((station) => station.names.en === 'Central').id
   const centralMarker = sharing.locator(`[data-testid="map-station"][data-id="${centralId}"]`)
@@ -724,6 +752,8 @@ async function verifyExistingGame() {
   assert.equal(await centralMarker.getAttribute('transform'), originalPosition)
   assert.deepEqual((await save(sharing)).lines, beforeEdit.lines)
 
+  await exact(sharing, 'Draw line').click()
+  await discard(sharing)
   await sharing.locator('.inspector').getByRole('button', { name: /Harbour Connector/ }).click()
   await exact(sharing, 'Edit line').click()
   await dragMap(sharing, centralMtr, relocatedCentral)
@@ -732,7 +762,7 @@ async function verifyExistingGame() {
   await sharing.getByLabel('English station name').fill('Central Commons')
   await sharing.getByLabel('Chinese station name').fill('中環匯')
   await sharing.locator('.inline-station-rename').getByRole('button', { name: 'Apply station name' }).click()
-  await exact(sharing, 'Save changes').click()
+  await build(sharing)
   const edited = await save(sharing)
   const renamed = edited.stations.find((station) => station.id === centralId)
   assert.deepEqual(renamed.names, { en: 'Central Commons', zh: '中環匯' })
@@ -782,12 +812,12 @@ async function verifyExistingGame() {
     await label.waitFor()
     assert.equal(Number(await label.getAttribute('data-radius')), metres)
     assert.equal(await label.getAttribute('data-restricted'), String(metres === 399))
-    assert.ok(await exact(curves, 'Save changes').isEnabled())
+    assert.ok(await (await review(curves)).isEnabled())
     assert.equal(await curves.getByTestId('curve-restrictions').count(), metres === 399 ? 1 : 0)
     await exact(curves, 'Zoom in').click()
     assert.equal(Number(await label.getAttribute('data-radius')), metres)
     await exact(curves, 'Reset map view').click()
-    await curves.keyboard.press('Escape')
+    await discard(curves)
   }
 
   const legacy = await browser.newPage({ viewport: { width: 1400, height: 860 }, locale: 'en-US' })

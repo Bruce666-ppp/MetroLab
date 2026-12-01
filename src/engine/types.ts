@@ -2,11 +2,15 @@ export type Point = { x: number; y: number }
 export type Zone = 'residential' | 'office' | 'commercial' | 'industrial' | 'civic' | 'park' | 'waterfront'
 export type Mode = 'career' | 'sandbox'
 export type Direction = 1 | -1
-export type Speed = 0 | 1 | 2 | 4
-export type Layer = 'standard' | 'population' | 'employment' | 'demand' | 'coverage' | 'flow' | 'congestion' | 'accessibility' | 'engineering'
+export type Speed = 0 | 1 | 2 | 4 | 8 | 12 | 24
+export type Layer = 'standard' | 'population' | 'employment' | 'demand' | 'coverage' | 'flow' | 'stationFlow' | 'unmet' |
+  'congestion' | 'accessibility' | 'engineering'
 export type StationLevel = 1 | 2 | 3
 export type TrackMethod = 'underground' | 'elevated' | 'atGrade'
+export type TrackStructure = 'shallow' | 'deep' | 'mountain' | 'subsea' | 'portal'
 export type BilingualName = { en: string; zh: string }
+export const alternateModes = ['walk', 'bus', 'minibus', 'tram', 'ferry', 'car', 'regionalRail'] as const
+export type AlternativeMode = typeof alternateModes[number]
 
 export interface District {
   id: string
@@ -65,6 +69,14 @@ export interface Line {
   openEnds?: Partial<Record<'head' | 'tail', TrackSection>>
   branches?: LineBranch[]
   routeReleases?: Record<string, number>
+  works?: ConstructionWorks
+  splitFrom?: { name: string; automaticName?: boolean; number: number; ordinal?: number; stops?: [string, string] }
+}
+
+export interface ArchivedLine {
+  line: Pick<Line, 'id' | 'name' | 'number' | 'automaticName' | 'color' | 'splitFrom'>
+  mergedAt: number
+  into: string
 }
 
 export type LinePath = Pick<Line, 'stops' | 'track' | 'circular'>
@@ -78,7 +90,10 @@ export interface LineBranch {
   /** The existing, oriented trunk between the upstream stop and a non-station junction. */
   approach?: TrackSection
   builtCost: number
+  works?: ConstructionWorks
 }
+
+export interface ConstructionWorks { start: number; end: number }
 
 export interface TurnoutLocation {
   from: string
@@ -87,7 +102,8 @@ export interface TurnoutLocation {
 }
 
 export type TrackPiece = ({ kind: 'straight'; from: Point; to: Point }
-  | { kind: 'arc'; from: Point; to: Point; center: Point; radius: number; sweep: number }) & { method?: TrackMethod }
+  | { kind: 'arc'; from: Point; to: Point; center: Point; radius: number; sweep: number }) &
+  { method?: TrackMethod; structure?: TrackStructure }
 
 export interface RailReference {
   id: string
@@ -120,7 +136,8 @@ export interface PassengerGroup {
   egress: number
   legs: Leg[]
   tickets?: { lineId: string; fare: number }[]
-  alternative?: 'walk' | 'bus' | 'ferry'
+  alternative?: AlternativeMode
+  origin?: string
 }
 
 export interface Train {
@@ -176,8 +193,14 @@ export interface LineActivity {
 export interface HongKongOperations {
   lineActivity: Record<string, LineActivity>
   od: Record<string, number>
-  alternatives: Record<'walk' | 'bus' | 'ferry', number>
+  alternatives: Record<AlternativeMode, number>
+  segments?: Record<string, SegmentActivity>
+  poorlyServed?: Record<string, number>
+  waitMinutes?: number
+  boardings?: number
 }
+
+export interface SegmentActivity { passengers: number; seats: number; peak: number }
 
 export interface StationActivity {
   requested: number
@@ -191,11 +214,14 @@ export interface GameState {
   cityId: string
   mode: Mode
   minute: number
+  calendarStart?: string
   funds: number
   nextId: number
   stations: Station[]
   lines: Line[]
   infrastructure?: Record<string, TrackSection>
+  connections?: Record<string, TrackSection>
+  archivedLines?: ArchivedLine[]
   trains: Train[]
   queues: Record<string, PassengerGroup[]>
   egress: PassengerGroup[]
@@ -211,6 +237,26 @@ export interface GameState {
   milestones: string[]
   revision: number
   hongKong?: HongKongOperations
+  operatingBook?: OperatingBook
+}
+
+export type ReportPeriod = 'day' | 'month' | 'quarter' | 'year'
+export interface OperatingReport {
+  from: number
+  to: number
+  totals: Totals
+  lineBoardings: Record<string, number>
+  stationBoardings: Record<string, number>
+  segments: Record<string, SegmentActivity>
+  alternatives: Record<AlternativeMode, number>
+  waitMinutes: number
+  boardings: number
+  poorlyServed: number
+  estimatedDays: number
+}
+export interface OperatingBook {
+  periods: Partial<Record<ReportPeriod, OperatingReport>>
+  lastAdvance?: OperatingReport
 }
 
 export interface LineDesign {
@@ -218,7 +264,9 @@ export interface LineDesign {
   color: string
   stops: string[]
   circular: boolean
+  scheduled?: boolean
   controls?: Record<string, Point[]>
+  tangents?: Record<string, { start: Point; end: Point }>
   proposed?: Record<string, Point>
   autoInterchanges?: boolean
   automaticName?: boolean

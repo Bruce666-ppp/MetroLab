@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next'
-import { dayNumber, districtAt, getCity, minuteOfDay } from '../engine/city.ts'
+import { districtAt, getCity, minuteOfDay } from '../engine/city.ts'
+import { calendarDate } from '../engine/calendar.ts'
 import { placeName } from '../engine/cityscape.ts'
 import { hongKongName } from '../engine/hongKong.ts'
 import type { BilingualName, District, GameState, Line, Point, Station } from '../engine/types.ts'
@@ -20,8 +21,15 @@ function numberFormat(locale: string, kind: 'number' | 'percent' | 'money' | 'co
   return formatter
 }
 
-export function number(n: number, locale: string) {
-  return numberFormat(locale, 'number').format(n)
+export function number(n: number, locale: string, digits = 1) {
+  if (digits === 1) return numberFormat(locale, 'number').format(n)
+  const key = locale + ':digits:' + digits
+  let formatter = formatters.get(key)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, { maximumFractionDigits: digits })
+    formatters.set(key, formatter)
+  }
+  return formatter.format(n)
 }
 
 export function curveRadiusText(radius: number, limit: number, locale: string) {
@@ -73,6 +81,14 @@ export function stationLabel(game: GameState, station: Station, t: TFunction) {
 export const lineCode = (line: Pick<Line, 'number'>) => 'M' + line.number
 export function lineLabel(line: Line, t: TFunction, example = false, game?: GameState) {
   if (line.name) return line.name
+  if (line.splitFrom) {
+    const source = line.splitFrom
+    const stops = source.automaticName && source.stops?.map((id) => game?.stations.find((station) => station.id === id))
+    const name = source.name || (stops && stops[0] && stops[1] && game ? t('line.corridorName', {
+      from: stationLabel(game, stops[0], t), to: stationLabel(game, stops[1], t),
+    }) : t('line.defaultName', { number: source.number }))
+    return t(source.ordinal ? 'workspace.splitNumbered' : 'workspace.split', { name, number: source.ordinal })
+  }
   if (example) return t('sample.line' + line.number)
   if (line.automaticName && game) {
     const head = game.stations.find((station) => station.id === line.stops[0])
@@ -90,9 +106,12 @@ export function timeLabel(minute: number) {
   const part = Math.floor(minuteOfDay(minute) % 60)
   return String(hour).padStart(2, '0') + ':' + String(part).padStart(2, '0')
 }
-export function dayLabel(minute: number, t: TFunction) {
-  return t('clock.day', { day: dayNumber(minute) })
-}
-export function weekdayLabel(minute: number, t: TFunction) {
-  return t('clock.weekday' + ((dayNumber(minute) - 1) % 7))
+const dates = new Map<string, Intl.DateTimeFormat>()
+export function dateLabel(game: Pick<GameState, 'minute' | 'calendarStart'>, locale: string) {
+  let formatter = dates.get(locale)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { dateStyle: 'full', timeZone: 'UTC' })
+    dates.set(locale, formatter)
+  }
+  return formatter.format(calendarDate(game))
 }

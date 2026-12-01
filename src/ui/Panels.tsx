@@ -17,14 +17,16 @@ import { railPathKey, railReuseOptions, railUsers } from '../engine/rails.ts'
 import { clockwise, lineStationIds, routeFor } from '../engine/services.ts'
 import { stationOperatingState, stationPassengerCounts } from '../engine/stations.ts'
 import type { StationNetwork, StationNode } from '../engine/stations.ts'
-import { ENGINEERING, trackLength, unitsPerMinuteToKmh, unitsToMeters } from '../engine/track.ts'
+import { ENGINEERING, pointOnTrack, trackLength, unitsPerMinuteToKmh, unitsToMeters } from '../engine/track.ts'
 import { trainPosition } from '../engine/trains.ts'
-import type { GameState, Line, LineBranch, Train } from '../engine/types.ts'
+import { serviceOpen } from '../engine/works.ts'
+import type { GameState, Line, LineBranch, Point, Train } from '../engine/types.ts'
 import { LineBadge } from './Chrome.tsx'
 import { ConstructionBudget, CurveRestrictions, MethodSelector } from './Engineering.tsx'
-import { districtLabel, gameMoney, lineLabel, number, percent, stationLabel, stationNameAt, timeLabel, trainCode } from './format.ts'
-import { editControl, placesHongKongStation } from './interaction.ts'
-import type { LineDraft } from './interaction.ts'
+import { dateLabel, districtLabel, gameMoney, lineLabel, number, percent, stationLabel, stationNameAt, timeLabel, trainCode } from './format.ts'
+import { activeGaps, editControl, isReview, placesHongKongStation } from './interaction.ts'
+import type { EditTarget, LineDraft } from './interaction.ts'
+import { DraftIssues } from './WorkspacePanel.tsx'
 
 export function BackButton({ onClick }: { onClick: () => void }) {
   const { t } = useTranslation()
@@ -195,12 +197,13 @@ export function StationPanel({ game, node, network, reach, playing, back, act, p
   </div>
 }
 
-export function LinePanel({ game, line, playing, back, station, edit, editBranch, removeBranch, act, pickTrain, remove, removeSection, addStation }: {
+export function LinePanel({ game, line, playing, back, station, edit, editBranch, removeBranch, act, pickTrain, remove, removeSection, editSection, addStation }: {
   game: GameState; line: Line; playing: boolean; back: () => void; station: (id: string) => void; edit: () => void
   act: (action: Action) => boolean; pickTrain: (id: string) => void; remove: () => void; removeSection: (index: number | 'head' | 'tail') => void
   addStation: () => void
   editBranch: (branch: LineBranch) => void
   removeBranch: (branch: LineBranch) => void
+  editSection: (index: number | 'head' | 'tail', branch?: LineBranch) => void
 }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage ?? 'en'
@@ -209,6 +212,7 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
   const [cut, setCut] = useState('')
   const [assignment, setAssignment] = useState('')
   const stats = game.hongKong?.lineActivity[line.id]
+  const construction = line.works && !serviceOpen(line, game.minute) ? line.works : undefined
   const service = line.stops.length >= 2
   const price = trainPrice(game)
   const candidate = cut === 'head' || cut === 'tail' ? cut : cut ? Number(cut) : undefined
@@ -230,7 +234,10 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
     <div className="detail-heading"><LineBadge line={line}/><div>
       <p className="section-label">{t('line.title')}{line.circular ? ' · ' + t('line.loop') : ''}</p><h2>{lineLabel(line, t, !playing, game)}</h2>
     </div></div>
-    <div className="status-label"><span className={active ? 'active-dot' : 'paused-dot'}/>{t(line.suspended ? 'hk.suspended' : active ? 'line.active' : 'line.planned')}</div>
+    <div className="status-label"><span className={active ? 'active-dot' : 'paused-dot'}/>{t(construction ? 'calendar.underConstruction' :
+      line.suspended ? 'hk.suspended' : active ? 'line.active' : 'line.planned')}</div>
+    {construction && <div className="construction-progress"><progress className="work-progress" value={Math.max(0, game.minute - construction.start)}
+      max={construction.end - construction.start}/><small>{t('calendar.opensOn', { date: dateLabel({ ...game, minute: construction.end }, locale) })}</small></div>}
     {game.hongKong && !service && <div className="detail-actions">
       {playing && <ActionButton kind="primary" onClick={addStation}><MapPinPlus size={16}/>{t('hk.addStationsToTrack')}</ActionButton>}
       <p className="small-hint">{t('hk.unopened')}</p>
@@ -299,7 +306,7 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
       </ActionButton>}
     </section>
     {playing && game.hongKong && (line.track.length > 0 || line.openEnds?.head || line.openEnds?.tail) && <details className="section-methods">
-      <summary>{t('hk.removeSection')}</summary>
+      <summary>{t('hk.trackSection')}</summary>
       <label className="select-field">{t('hk.trackSection')}<select aria-label={t('hk.trackSection')}
         value={segment} onChange={(event) => setCut(event.target.value)}>
         {line.openEnds?.head && <option value="head">{t('hk.startApproach')}</option>}
@@ -309,6 +316,7 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
         })}</option>)}
         {line.openEnds?.tail && <option value="tail">{t('hk.endApproach')}</option>}
       </select></label>
+      <ActionButton onClick={() => editSection(segment)}><Pencil size={15}/>{t('workspace.editSection')}</ActionButton>
       <ActionButton kind="danger" onClick={() => removeSection(segment)}><Trash2 size={15}/>{t('hk.removeSection')}</ActionButton>
     </details>}
     <section className="detail-section">
@@ -325,6 +333,9 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
         <p className="small-hint">{t('line.corridorName', { from: nameOf(route.stops[0]), to: nameOf(route.stops.at(-1)!) })}</p>
         <Rows entries={[[t('hk.lineCapital'), gameMoney(game, branch.builtCost, locale)], [t('engineering.effectiveHeadway'),
           interval === undefined ? '—' : t('common.minutes', { value: number(interval, locale) })]]}/>
+        {branch.works && branch.works.end > game.minute && <p className="small-hint">{t('calendar.opensOn', {
+          date: dateLabel({ ...game, minute: branch.works.end }, locale),
+        })}</p>}
         <ol className="route-order" style={{ '--line-color': line.color } as React.CSSProperties}>
           {branch.stops.map((id) => <li key={id}><button type="button" onClick={() => station(id)}>{nameOf(id)}</button></li>)}
         </ol>
@@ -332,15 +343,23 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
           <ActionButton onClick={() => editBranch(branch)}><Pencil size={16}/>{t('topology.editBranch')}</ActionButton>
           <ActionButton kind="danger" onClick={() => removeBranch(branch)}><Trash2 size={16}/>{t('topology.removeBranch')}</ActionButton>
         </div>}
+        {playing && <details className="section-methods"><summary>{t('workspace.editSection')}</summary>
+          {branch.track.map((section, index) => <button key={sectionKey(section.from, section.to)} type="button" className="action-button"
+            onClick={() => editSection(index, branch)}>{t('line.corridorName', {
+              from: game.stations.some((station) => station.id === section.from) ? nameOf(section.from) : t('topology.turnout'), to: nameOf(section.to),
+            })}</button>)}
+        </details>}
       </section>
     })}
     {playing && <ActionButton kind="danger" onClick={remove}><Trash2 size={16}/>{t('line.remove')}</ActionButton>}
   </div>
 }
 
-export function LineEditor({ game, draft, quote, defaultName, change, cancel, commit }: {
+export function LineEditor({ game, draft, quote, defaultName, change, cancel, commit, modify, redraw, removeTrack, resume, discard }: {
   game: GameState; draft: LineDraft; quote: LineQuote; defaultName: string
   change: (next: LineDraft) => void; cancel: () => void; commit: () => void
+  modify: (target: EditTarget, point?: Point) => void; redraw: () => void; removeTrack: (key: string) => void
+  resume: (reverse?: boolean) => void; discard: () => void
 }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage ?? 'en'
@@ -348,12 +367,16 @@ export function LineEditor({ game, draft, quote, defaultName, change, cancel, co
   const [rename, setRename] = useState({ en: '', zh: '' })
   const old = game.lines.find((line) => line.id === draft.id)
   const extension = Boolean(old && draft.kind === 'draw' && !draft.branch)
+  const reviewing = isReview(draft)
+  const blocked = Boolean(quote.error || !quote.rows.length || activeGaps(game, draft).length ||
+    (!game.hongKong || draft.branch) && draft.pending.length || draft.control || draft.relocatingTurnout)
   const plannedStations = (quote.relocation?.game?.stations ?? game.stations).concat(quote.newStations)
   const stationName = (id: string) => {
     if (id === branchStart) return t('topology.turnout')
     const station = plannedStations.find((entry) => entry.id === id)
     if (station && draft.stationNames?.[id]) return stationLabel(game, { ...station, names: draft.stationNames[id] }, t)
-    return station ? stationLabel(game, station, t) : '—'
+    const point = draft.proposed[id]
+    return station ? stationLabel(game, station, t) : point ? stationNameAt(game, point, t) : t('calendar.trackNode')
   }
   function move(index: number, offset: number) {
     const stops = [...draft.stops]
@@ -368,7 +391,39 @@ export function LineEditor({ game, draft, quote, defaultName, change, cancel, co
       <p className="section-label">{t('line.title')}</p><h2>{draft.branch ? t(draft.branchId ? 'topology.editBranch' : 'topology.branch') : extension
         ? t('engineering.extend', { line: lineLabel(old!, t, false, game) }) : t(old ? 'line.edit' : 'line.new')}</h2>
     </div></div>
-    {draft.branch ? <>
+    {draft.localSection && !reviewing && <section className="detail-section">
+      <h3>{t('workspace.editSection')}</h3>
+      <p className="small-hint">{t('workspace.localControls')}</p>
+      <div className="detail-actions">
+        <ActionButton onClick={redraw}>{t('workspace.redraw')}</ActionButton>
+        <ActionButton kind="danger" onClick={() => removeTrack(draft.localSection!)}>{t(draft.kind === 'edit' ? 'workspace.removeTrack' : 'workspace.removeDraftSection')}</ActionButton>
+      </div>
+    </section>}
+    {reviewing && <div className="detail-actions">
+      {!draft.circular && <ActionButton onClick={() => resume()}>{t('workspace.resume')}</ActionButton>}
+      {!draft.circular && !draft.branch && !draft.id && draft.stops.length > 1 && !draft.pending.length &&
+        !draft.alignmentEnds?.head?.length && !draft.alignmentEnds?.tail?.length &&
+        <ActionButton onClick={() => resume(true)}>{t('workspace.resumeFrom', { station: stationName(draft.stops[0]) })}</ActionButton>}
+      <ActionButton kind="danger" onClick={discard}>{t('workspace.discard')}</ActionButton>
+    </div>}
+    <DraftIssues game={game} draft={draft} quote={quote} modify={modify}/>
+    {!draft.localSection && !draft.localStation && quote.rows.length > 0 && <details className="section-methods draft-sections" data-testid="draft-sections">
+      <summary>{t('hk.trackSection')}</summary>
+      {quote.rows.map(({ section }) => {
+        const key = sectionKey(section.from, section.to)
+        const point = pointOnTrack(section.pieces, trackLength(section.pieces) / 2)
+        return <div key={key}>
+          <small>{t('line.corridorName', { from: stationName(section.from), to: stationName(section.to) })}</small>
+          <div className="detail-actions">
+            <ActionButton onClick={() => modify({ type: 'draftSection', key }, point)}>{t('workspace.editSection')}</ActionButton>
+            <ActionButton kind="danger" onClick={() => removeTrack(key)}>
+              {t(draft.kind === 'edit' ? 'workspace.removeTrack' : 'workspace.removeDraftSection')}
+            </ActionButton>
+          </div>
+        </div>
+      })}
+    </details>}
+    {!draft.localStation && !draft.localSection && (draft.branch ? <>
       {old && <p className="branch-owner-label"><LineBadge line={old}/> {lineLabel(old, t, false, game)}</p>}
       {draft.turnout && <ActionButton onClick={() => change({ ...draft, relocatingTurnout: !draft.relocatingTurnout })}>
         <MapPin size={16}/>{t(draft.relocatingTurnout ? 'common.cancel' : 'topology.moveTurnout')}
@@ -386,7 +441,7 @@ export function LineEditor({ game, draft, quote, defaultName, change, cancel, co
         <input type="color" value={draft.color} title={t('line.customColor')} aria-label={t('line.customColor')}
           onChange={(event) => change({ ...draft, color: event.target.value })} />
       </div>
-    </div></>}
+    </div></>)}
     <div className="section-heading editor-stops"><h3>{t('line.stopOrder')}</h3><span>{draft.stops.length}</span></div>
     <p className="small-hint">{draft.replacement !== undefined ? t('service.replaceHint', { station: stationName(draft.stops[draft.replacement]) }) :
       insertAt ? t('line.inserting', { station: stationLabel(game, insertAt, t) }) :
@@ -394,11 +449,13 @@ export function LineEditor({ game, draft, quote, defaultName, change, cancel, co
         draft.kind === 'edit' ? 'engineering.editControls' : 'line.stopHint')}</p>
     <ol className="draft-stops" style={{ '--line-color': draft.color } as React.CSSProperties}>
       {draft.stops.map((id, index) => {
+        if (draft.localStation && draft.localStation !== id) return null
         const station = plannedStations.find((stop) => stop.id === id)
         const point = draft.proposed[id]
         const label = station ? stationName(id) : point ? stationNameAt(game, point, t) : '—'
         return <li key={id} className={(game.hongKong ? 'hong-kong-stop ' : '') + (draft.insertion === index || draft.replacement === index ? 'insertion' : '')}>
-          <span className="draft-index">{index + 1}</span><span className="draft-name">{label}</span>
+          <span className="draft-index">{index + 1}</span><button className="draft-name draft-pick-stop" type="button"
+            onClick={() => modify({ type: 'station', id }, point ?? station?.position)}>{label}</button>
           <button type="button" aria-label={t('line.moveUp')} title={t('line.moveUp')} disabled={extension || index === 0} onClick={() => move(index, -1)}><ArrowUp size={14}/></button>
           <button type="button" aria-label={t('line.moveDown')} title={t('line.moveDown')} disabled={extension || index === draft.stops.length - 1} onClick={() => move(index, 1)}><ArrowDown size={14}/></button>
           <button type="button" aria-label={t('line.insert')} title={t('line.insert')} aria-pressed={draft.insertion === index} disabled={extension}
@@ -443,6 +500,7 @@ export function LineEditor({ game, draft, quote, defaultName, change, cancel, co
       <span>{t('line.loop')} <small>{t('line.loopHint')}</small></span>
     </label>}
     {game.hongKong && quote.rows.map(({ section, reused, added }) => {
+      if (draft.localSection && sectionKey(section.from, section.to) !== draft.localSection || draft.localStation) return null
       const options = railReuseOptions(game, section.from, section.to, draft.id)
       if (!options.length) return null
       const key = sectionKey(section.from, section.to)
@@ -459,7 +517,7 @@ export function LineEditor({ game, draft, quote, defaultName, change, cancel, co
         </select>
       </label>
     })}
-    {game.hongKong && draft.kind === 'edit' && old && quote.rows.length > 0 && <details className="section-methods">
+    {game.hongKong && !draft.localSection && !draft.localStation && draft.kind === 'edit' && old && quote.rows.length > 0 && <details className="section-methods">
       <summary>{t('hk.sectionMethods')}</summary>
       {quote.rows.map(({ section, reused }, index) => {
         const key = sectionKey(section.from, section.to)
@@ -478,10 +536,8 @@ export function LineEditor({ game, draft, quote, defaultName, change, cancel, co
     {quote.error && quote.error !== 'needsStops' && quote.error !== 'turnoutMissing' && <p className="inline-warning">{t('error.' + quote.error)}</p>}
     {old && !draft.branch && draft.kind === 'edit' && (old.stops.join('|') !== draft.stops.join('|') || old.circular !== draft.circular) &&
       <p className="small-hint">{t('line.topologyNotice')}</p>}
-    <ActionButton kind="primary" onClick={commit} disabled={Boolean(quote.error || !quote.rows.length ||
-      (!game.hongKong || draft.branch) && draft.pending.length || draft.control || draft.relocatingTurnout)}>
-      <Route size={17}/>{t(draft.branch ? draft.branchId ? 'line.apply' : 'topology.buildBranch' :
-        game.hongKong && !old && !draft.stops.length ? 'hk.buildTrackOnly' : old ? 'line.apply' : 'line.save')}
+    <ActionButton kind="primary" onClick={commit} disabled={reviewing && blocked}>
+      <Route size={17}/>{t(reviewing ? draft.kind === 'edit' ? 'line.apply' : 'workspace.build' : 'workspace.finish')}
     </ActionButton>
   </div>
 }
@@ -578,10 +634,13 @@ export function DistrictPanel({ game, reach, id, back }: {
   if (!details) return null
   const { district, population, jobs, demand, activity } = details
   if (game.hongKong) {
-    const forecast = demandDirections(id, game.minute)
+    const forecast = demandDirections(id, game)
     const area = city.hongKong!.zones.find((zone) => zone.id === id)!
     const coverage = reach.active[id]
-    const nearby = (point: string) => city.districts.find((district) => district.id === point)!
+    const nearby = (point: string) => {
+      const district = city.districts.find((entry) => entry.id === point)
+      return district ? districtLabel(district, t) + ' · ' + point : t('calendar.gateway.' + point.slice(1))
+    }
     return <div className="detail-panel">
       <BackButton onClick={back}/>
       <div className="detail-heading"><span className="detail-icon"><MapPin size={22}/></span>
@@ -592,11 +651,11 @@ export function DistrictPanel({ game, reach, id, back }: {
         [t('hk.employmentDensity'), t('hk.perSquareKm', { value: number(Math.round(jobs / Math.max(.005, area.areaKm2)), locale) })],
         [t('hk.departureEstimate'), number(forecast.total, locale)], [t('districtPanel.access'), percent(coverage.fraction, locale)],
         [t('hk.jobsCoverage'), percent(coverage.jobs, locale)], [t('hk.schoolPlacesEstimate'), number(area.students, locale)],
-        [t('hk.daytimePopulation'), number(activityPopulation(id, game.minute, 13), locale)],
-        [t('hk.nightPopulation'), number(activityPopulation(id, game.minute, 23), locale)]]}/>
+        [t('hk.daytimePopulation'), number(activityPopulation(id, game, 13), locale)],
+        [t('hk.nightPopulation'), number(activityPopulation(id, game, 23), locale)]]}/>
       <section className="detail-section">
         <div className="section-heading"><h3>{t('hk.topDestinations')}</h3></div>
-        <Rows entries={forecast.destinations.map(({ id, trips }) => [districtLabel(nearby(id), t) + ' · ' + id, number(Math.round(trips), locale)])}/>
+        <Rows entries={forecast.destinations.map(({ id, trips }) => [nearby(id), number(Math.round(trips), locale)])}/>
       </section>
     </div>
   }

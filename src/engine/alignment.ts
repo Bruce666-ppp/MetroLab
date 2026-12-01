@@ -7,7 +7,8 @@ import type { Direction, Line, LineDesign, LinePath, Point, Station, TrackSectio
 export const sectionKey = (from: string, to: string) => from + '|' + to
 export const headAnchor = '@head'
 export const tailAnchor = '@tail'
-export const openEndOf = (section: TrackSection) => section.from === headAnchor ? 'head' : section.to === tailAnchor ? 'tail' : undefined
+export const openEndOf = (section: TrackSection): 'head' | 'tail' | undefined =>
+  section.from === headAnchor ? 'head' : section.to === tailAnchor ? 'tail' : undefined
 export { allTrack } from './track.ts'
 
 export function legacyTrack(stations: Station[], line: Pick<Line, 'stops' | 'circular'>) {
@@ -32,15 +33,18 @@ interface AlignmentSection {
   radius: number | null
   junction: boolean
   reused?: boolean
+  pins?: AlignmentPin[]
 }
 
-export function alignThrough(points: Point[], start?: Point, end?: Point) {
+export interface AlignmentPin { id: string; point: Point; tangent: Point; offset: number }
+
+export function alignThrough(points: Point[], start?: Point, end?: Point, pins?: Map<number, Point>) {
   const pieces: TrackSection['pieces'] = []
   let invalid = false
   const tangents = points.map((point, i) => {
     if (i === 0 && start) return start
     if (i === points.length - 1 && end) return end
-    return stationTangent(points[i - 1], point, points[i + 1])
+    return pins?.get(i) ?? stationTangent(points[i - 1], point, points[i + 1])
   })
   for (let i = 1; i < points.length; i++) {
     const result = biarc(points[i - 1], points[i], tangents[i - 1], tangents[i])
@@ -51,7 +55,8 @@ export function alignThrough(points: Point[], start?: Point, end?: Point) {
 }
 
 export function alignTrack(positions: Map<string, Point>, design: LineDesign, existing?: Line,
-  fixedTrack = new Map<string, TrackSection | undefined>(), initialTangent?: Point) {
+  fixedTrack = new Map<string, TrackSection | undefined>(), initialTangent?: Point,
+  junctions?: (section: TrackSection) => AlignmentPin[]) {
   const oldSections = new Map(existing?.track.map((part) => [pairKey(part.from, part.to), part]))
   const links = pairsOf(design.stops, design.circular).map(([from, to]) => {
     const match = oldSections.get(pairKey(from, to))
@@ -64,7 +69,17 @@ export function alignTrack(positions: Map<string, Point>, design: LineDesign, ex
       design.controls?.[sectionKey(to, from)]?.slice().reverse() ?? old?.controls ?? []
     const reuse = !fixedTrack.has(key) && old && distance(old.pieces[0].from, a) < 1e-6 &&
       distance(old.pieces.at(-1)!.to, b) < 1e-6 && samePoints(controls, old.controls)
-    return { from, to, points: [a, ...controls, b], controls, fixed: fixed ?? (reuse ? old : undefined) }
+    const forward = design.tangents?.[key], reverse = design.tangents?.[sectionKey(to, from)]
+    const tangents = forward ?? (reverse && { start: { x: -reverse.end.x, y: -reverse.end.y }, end: { x: -reverse.start.x, y: -reverse.start.y } })
+    const saved = fixed ?? (reuse ? old : undefined)
+    const pins = old && !saved ? junctions?.(old) ?? [] : []
+    const points = controls.slice()
+    for (const pin of pins) {
+      if (points.some((point) => distance(point, pin.point) < .0001)) continue
+      const where = points.findIndex((point) => (nearestOnTrack(old!.pieces, point)?.offset ?? 0) > pin.offset)
+      points.splice(where < 0 ? points.length : where, 0, pin.point)
+    }
+    return { from, to, points: [a, ...points, b], controls: points, tangents, fixed: saved, pins }
   })
   const previous = (index: number) => links[index - 1] ?? (design.circular ? links.at(-1) : undefined)
   const next = (index: number) => links[index + 1] ?? (design.circular ? links[0] : undefined)
@@ -74,12 +89,14 @@ export function alignTrack(positions: Map<string, Point>, design: LineDesign, ex
     const before = previous(index)
     const after = next(index)
     const points = link.points
-    const start = !before && initialTangent ? initialTangent :
-      before?.fixed ? pieceTangent(before.fixed.pieces.at(-1)!, true) : stationTangent(before?.points.at(-2), points[0], points[1])
-    const end = after?.fixed ? pieceTangent(after.fixed.pieces[0]) : stationTangent(points.at(-2), points.at(-1)!, after?.points[1])
-    const { pieces, invalid } = alignThrough(points, start, end)
+    const start = !before && initialTangent ? initialTangent : before?.fixed ? pieceTangent(before.fixed.pieces.at(-1)!, true) :
+      link.tangents?.start ?? stationTangent(before?.points.at(-2), points[0], points[1])
+    const end = after?.fixed ? pieceTangent(after.fixed.pieces[0]) :
+      link.tangents?.end ?? stationTangent(points.at(-2), points.at(-1)!, after?.points[1])
+    const pinned = new Map(link.pins.map((pin) => [points.findIndex((point) => distance(point, pin.point) < .0001), pin.tangent]))
+    const { pieces, invalid } = alignThrough(points, start, end, pinned)
     return { section: { from: link.from, to: link.to, controls: link.controls, pieces },
-      added: true, radius: invalid ? 0 : minimumRadius(pieces), junction: false }
+      added: true, radius: invalid ? 0 : minimumRadius(pieces), junction: false, pins: link.pins }
   })
   for (const [index, row] of rows.entries()) {
     const following = rows[index + 1] ?? (design.circular ? rows[0] : undefined)

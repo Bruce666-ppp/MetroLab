@@ -1,20 +1,24 @@
 import { developCity, getCity } from './city.ts'
+import { HONG_KONG_OPENING, LEGACY_EPOCH, TICK } from './calendar.ts'
 import { applyOperatingMinute, blankTotals, grantMilestones, HKD, INITIAL_BUDGET, netOperating } from './economy.ts'
 import { cityCoverage, getDistrictAccess, lineLength, servedStationIds } from './network.ts'
 import type { DistrictAccess } from './network.ts'
 import { DEMAND_INTERVAL, generateDemand, processPassengers } from './passengers.ts'
 import { operateTrains } from './trains.ts'
+import { dayReport, emptyModes, rememberDay } from './reports.ts'
+import { workSignature } from './works.ts'
 import type { GameState, Mode } from './types.ts'
 
-export const SAVE_VERSION = 6
-export const TICK = 0.25
+export const SAVE_VERSION = 7
+export { TICK } from './calendar.ts'
 
-export const blankOperations = () => ({ lineActivity: {}, od: {}, alternatives: { walk: 0, bus: 0, ferry: 0 } })
+export const blankOperations = () => ({ lineActivity: {}, od: {}, alternatives: emptyModes() })
 
 export function newGame(mode: Mode, cityId = 'marlow'): GameState {
   const city = getCity(cityId)
   return {
     version: SAVE_VERSION, cityId: city.id, mode, minute: city.hongKong ? 420 : 365, funds: city.hongKong ? HKD.initial : INITIAL_BUDGET, nextId: 1,
+    calendarStart: city.hongKong ? HONG_KONG_OPENING : LEGACY_EPOCH,
     stations: [], lines: [], trains: [], queues: {}, egress: [],
     growth: Object.fromEntries(city.districts.map((area) => [area.id, Number(area.opens === 1)])),
     carry: {}, districtDemand: {}, stationActivity: {}, today: blankTotals(), lifetime: blankTotals(), history: [],
@@ -38,23 +42,29 @@ export function advanceGame(previous: GameState, minutes: number): GameState {
   }
   let access: Record<string, DistrictAccess> | undefined
   let trackLength: number | undefined
+  let coverage: number | undefined
+  let construction = workSignature(game)
   for (let i = 0; i < steps; i++) {
+    if ((game.minute + TICK) % 1440 === 0) rememberDay(game, dayReport(game, game.minute + TICK))
     game.minute += TICK
     if (game.minute % 1440 === 0 && game.hongKong) {
       game.hongKong = blankOperations()
       game.today = blankTotals()
       game.stationActivity = {}
       game.districtDemand = {}
+      const pending = workSignature(game)
+      if (pending !== construction) { access = undefined; construction = pending }
+      coverage = undefined
     }
     processPassengers(game)
     operateTrains(game, TICK)
     if (game.minute % 1 !== 0) continue
     if (!access) {
       const served = servedStationIds(game)
-      access = getDistrictAccess(city, game.stations.filter((station) => served.has(station.id)))
+      access = cachedAccess(city, game, served)
     }
     trackLength ??= game.lines.reduce((length, line) => length + lineLength(line), 0)
-    const { coverage } = cityCoverage(city, game, access)
+    coverage ??= cityCoverage(city, game, access).coverage
     applyOperatingMinute(game, coverage, trackLength)
     grantMilestones(game, coverage)
     if (game.minute % 60 === 0) {
@@ -71,8 +81,20 @@ export function advanceGame(previous: GameState, minutes: number): GameState {
       game.stationActivity = {}
       game.growth = { ...game.growth }
       developCity(city, game, Object.fromEntries(Object.entries(access).map(([id, value]) => [id, value.fraction])))
+      coverage = undefined
     }
     if (game.minute % DEMAND_INTERVAL === 0) generateDemand(city, game, access)
   }
   return game
+}
+
+const activeAccess = new WeakMap<GameState['stations'], { key: string; access: Record<string, DistrictAccess> }>()
+function cachedAccess(city: ReturnType<typeof getCity>, game: GameState, served: Set<string>) {
+  if (!city.hongKong) return getDistrictAccess(city, game.stations.filter((station) => served.has(station.id)))
+  const key = [...served].join('|')
+  const prior = activeAccess.get(game.stations)
+  if (prior?.key === key) return prior.access
+  const access = getDistrictAccess(city, game.stations.filter((station) => served.has(station.id)))
+  activeAccess.set(game.stations, { key, access })
+  return access
 }

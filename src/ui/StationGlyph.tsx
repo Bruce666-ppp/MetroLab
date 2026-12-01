@@ -9,16 +9,10 @@ export const StationGlyph = memo(function StationGlyph({ kind, colors }: { kind:
   const color = colors[0] || '#44736c'
   const radius = stationGlyphRadius[kind]
   if (kind === 'interchange') {
-    const count = colors.length
-    const orbit = count === 2 ? 4.8 : 6
-    const dot = count <= 4 ? 3 : Math.min(2.7, (Math.PI * orbit) / count * 0.66)
-    return <g className="station-glyph" aria-hidden="true">
+    return <g className="station-glyph" data-testid="interchange-glyph" aria-hidden="true">
       <circle r={radius} fill="#233c3b" stroke="#fffffa" strokeWidth="2.8"/>
-      {colors.map((rim, index) => {
-        const angle = (count === 2 ? Math.PI : -Math.PI / 2) + index * 2 * Math.PI / count
-        return <circle key={index} cx={Math.cos(angle) * orbit} cy={Math.sin(angle) * orbit} r={dot}
-          fill="#fffffa" stroke={rim} strokeWidth={Math.min(2.5, dot * .9)}/>
-      })}
+      <path d="M-6-3.4H6L2.7-6.5M6 3.4H-6l3.3 3.1" fill="none" stroke="#fffffa"
+        strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"/>
     </g>
   }
   return <g className="station-glyph" aria-hidden="true">

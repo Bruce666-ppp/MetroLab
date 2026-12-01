@@ -2,6 +2,7 @@ import { cityscape, districtActivity } from './cityscape.ts'
 import { clamp, distance, isWater } from './geometry.ts'
 import { districtPoint, districtScore } from './geography.ts'
 import { HONG_KONG, hongKong, hongKongDistricts, zoneAt } from './hongKong.ts'
+import { historicalProfile, historicalZone } from './hkHistory.ts'
 import type { City, District, GameState, Point, Zone } from './types.ts'
 
 const district = (
@@ -106,7 +107,7 @@ export function jobsOf(area: District, game: GameState) {
 }
 
 export function activityOf(area: District, game: GameState) {
-  const local = getCity(game.cityId).hongKong?.zones.find((zone) => zone.id === area.id)
+  const local = game.cityId === HONG_KONG ? historicalZone(historicalProfile(game), area.id) : undefined
   if (local) return { residents: local.residents, jobs: local.jobs, visits: local.shops + local.health + local.leisure, students: local.students }
   return districtActivity(getCity(game.cityId), area.id, game.growth[area.id] ?? 0)
 }

@@ -1,10 +1,12 @@
 import { isWater } from './geometry.ts'
 import { densityAt, elevationAt, HONG_KONG, surfaceAt } from './hongKong.ts'
 import { HKD } from './hongKongConfig.ts'
+import { priceScale } from './hkHistory.ts'
 import { railUsers } from './rails.ts'
 import { lineStationIds, routeFor } from './services.ts'
 import { allTrack, pieceLength, pointOnPiece } from './track.ts'
 import type { City, GameState, Point, Station, Totals, TrackMethod, TrackPiece, TrackSection } from './types.ts'
+import { serviceOpen } from './works.ts'
 
 export const INITIAL_BUDGET = 20_000_000
 export const TRAIN_PRICE = 520_000
@@ -13,9 +15,12 @@ export const INTERCHANGE_PRICE = 235_000
 export const FARE = 32
 
 export { HKD, trackMethods } from './hongKongConfig.ts'
-export const trainPrice = (game: GameState) => game.cityId === HONG_KONG ? HKD.train : TRAIN_PRICE
-export const trainRefund = (game: GameState) => game.cityId === HONG_KONG ? HKD.resale : TRAIN_REFUND
-export const interchangePrice = (game: GameState) => game.cityId === HONG_KONG ? HKD.interchange : INTERCHANGE_PRICE
+type PriceDate = Pick<GameState, 'minute' | 'calendarStart'>
+const nominal = (amount: number, clock?: PriceDate) => Math.round(amount * priceScale(clock))
+export const trainPrice = (game: GameState) => game.cityId === HONG_KONG ? nominal(HKD.train, game) : TRAIN_PRICE
+export const trainRefund = (game: GameState) => game.cityId === HONG_KONG ? nominal(HKD.resale, game) : TRAIN_REFUND
+export const interchangePrice = (game: GameState) => game.cityId === HONG_KONG ? nominal(HKD.interchange, game) : INTERCHANGE_PRICE
+export const initialFare = (game: GameState) => Math.max(1, nominal(HKD.fare, game))
 
 export const blankTotals = (): Totals => ({
   demand: 0, unmet: 0, arrived: 0, transfers: 0, travelMinutes: 0, satisfactionPoints: 0,
@@ -49,12 +54,16 @@ export function stationGroundError(position: Point, method: TrackMethod): Engine
 
 const measuredTrack = new WeakMap<TrackPiece[], { city: City; fallback: TrackMethod; result: ReturnType<typeof measureGeometry> }>()
 
-export function measurePieces(city: City, pieces: TrackPiece[], fallback: TrackMethod = 'underground') {
+export function measurePieces(city: City, pieces: TrackPiece[], fallback: TrackMethod = 'underground', clock?: PriceDate) {
   const known = measuredTrack.get(pieces)
-  if (known?.city === city && known.fallback === fallback) return known.result
-  const result = measureGeometry(city, pieces, fallback)
-  measuredTrack.set(pieces, { city, fallback, result })
-  return result
+  const result = known?.city === city && known.fallback === fallback ? known.result : measureGeometry(city, pieces, fallback)
+  if (result !== known?.result) measuredTrack.set(pieces, { city, fallback, result })
+  if (!clock || !city.hongKong) return result
+  const factor = priceScale(clock)
+  return { ...result, price: Math.ceil(result.subtotal * factor / 1000) * 1000,
+    methods: { underground: result.methods.underground * factor, elevated: result.methods.elevated * factor,
+      atGrade: result.methods.atGrade * factor }, terrain: result.terrain * factor, waterPremium: result.waterPremium * factor,
+    deep: result.deep * factor, mountain: result.mountain * factor, portal: result.portal * factor }
 }
 
 function measureGeometry(city: City, pieces: TrackPiece[], fallback: TrackMethod) {
@@ -63,6 +72,8 @@ function measureGeometry(city: City, pieces: TrackPiece[], fallback: TrackMethod
   const methods = { underground: 0, elevated: 0, atGrade: 0 }
   let terrain = 0
   let waterPremium = 0
+  let marineLength = 0
+  let deep = 0, mountain = 0, portal = 0
   let error: EngineeringError | undefined
   let previous: { point: Point; height: number } | undefined
   for (const piece of pieces) {
@@ -72,7 +83,14 @@ function measureGeometry(city: City, pieces: TrackPiece[], fallback: TrackMethod
     const step = extent / samples
     const method = piece.method ?? fallback
     const rules = HKD.methods[method]
-    if (city.hongKong) methods[method] += extent * rules.perKm / 100
+    if (city.hongKong) {
+      const kilometres = extent / 100
+      methods[method] += kilometres * rules.perKm
+      if (piece.structure === 'subsea') { marineLength += extent; waterPremium += kilometres * HKD.harbourPerKm }
+      if (piece.structure === 'deep') deep += kilometres * HKD.engineering.deepPerKm
+      if (piece.structure === 'mountain') mountain += kilometres * HKD.engineering.mountainPerKm
+      if (piece.structure === 'portal') portal += kilometres * HKD.engineering.portalPerKm
+    }
     let obstructed = 0
     let steep = 0
     for (let i = 0; i < samples; i++) {
@@ -85,7 +103,9 @@ function measureGeometry(city: City, pieces: TrackPiece[], fallback: TrackMethod
       if (surface === 'outside') error ??= 'outsideArea'
       if (surface === 'water') {
         waterLength += step
-        if (method === 'underground') waterPremium += step * HKD.harbourPerKm / 100
+        if (method === 'underground') {
+          if (!piece.structure) { marineLength += step; waterPremium += step * HKD.harbourPerKm / 100 }
+        }
         else error ??= 'surfaceWater'
         previous = undefined
         continue
@@ -103,16 +123,24 @@ function measureGeometry(city: City, pieces: TrackPiece[], fallback: TrackMethod
     if (obstructed * 10 > Math.max(45, extent * 1.2)) error ??= 'surfaceObstruction'
     if (steep * 10 > Math.max(55, extent * 1.3)) error ??= 'surfaceGrade'
   }
-  const subtotal = city.hongKong ? Object.values(methods).reduce((sum, price) => sum + price, terrain + waterPremium) : length * 4900 + waterLength * 9400
-  return { length, waterLength, price: Math.ceil(subtotal / 1000) * 1000, methods, terrain, waterPremium, error }
+  const subtotal = city.hongKong ? Object.values(methods).reduce((sum, price) => sum + price, terrain + waterPremium + deep + mountain + portal) :
+    length * 4900 + waterLength * 9400
+  return { length, waterLength, marineLength, subtotal, price: Math.ceil(subtotal / 1000) * 1000, methods, terrain, waterPremium,
+    deep, mountain, portal, error }
 }
 
-export function stationPrice(city: City, position: Point, jobs: number, method: TrackMethod = 'underground') {
-  if (city.hongKong) return Math.round(HKD.methods[method].station * (1 + densityAt(position) * 0.5 + elevationAt(position) / 2500) / 1000) * 1000
+export function stationPrice(city: City, position: Point, jobs: number, method: TrackMethod = 'underground', clock?: PriceDate) {
+  if (city.hongKong) {
+    const density = densityAt(position)
+    const depth = method === 'underground' && density >= HKD.engineering.deepDensity ? HKD.engineering.deepStation : 0
+    const price = HKD.methods[method].station * (1 + density * 0.5 + elevationAt(position) / 2500) + depth
+    return Math.round(nominal(price, clock) / 1000) * 1000
+  }
   return Math.round((470 + jobs / 100 + (isWater(city, position, 37) ? 135 : 0)) / 5) * 5000
 }
 
-export const upgradePrice = (station: Station) => station.method ? Math.round(HKD.methods[station.method].station * (station.level === 1 ? 0.34 : 0.55)) :
+export const upgradePrice = (station: Station, clock?: PriceDate) => station.method ?
+  nominal(HKD.methods[station.method].station * (station.level === 1 ? 0.34 : 0.55), clock) :
   station.level === 1 ? 370_000 : 610_000
 
 export const netOperating = (totals: Totals) => totals.fares + totals.subsidy - totals.expenses
@@ -137,24 +165,29 @@ export function postExpense(game: GameState, amount: number, id?: string) {
 function operateHongKong(game: GameState) {
   const active = new Map<string, Set<string>>()
   const lines = new Map(game.lines.map((line) => [line.id, line]))
+  const prices = priceScale(game)
   for (const train of game.trains) {
     const line = lines.get(train.lineId)
-    const running = train.active && line && !line.suspended
+    const running = train.active && line && serviceOpen(line, game.minute, train.routeId)
     if (running) {
       const stops = active.get(line.id) ?? new Set<string>()
       routeFor(line, train.routeId)?.stops.forEach((id) => stops.add(id))
       active.set(line.id, stops)
     }
-    postExpense(game, running ? HKD.crewMinute : HKD.idleTrainMinute, train.lineId)
+    postExpense(game, Math.round(prices * (running ? HKD.crewMinute : HKD.idleTrainMinute)), train.lineId)
   }
   const byStation = new Map<string, string[]>()
   const maintenance = new Map<string, number>()
-  for (const [id, users] of railUsers(game.lines)) {
+  const usersByRail = railUsers(game.lines)
+  for (const [id, users] of usersByRail) {
     const section = game.infrastructure?.[id]
     if (!section) continue
-    const share = trackUpkeepMinute(section) / users.length
+    const share = trackUpkeepMinute(section) * prices / users.length
     for (const line of users) maintenance.set(line.id, (maintenance.get(line.id) ?? 0) + share)
   }
+  const standalone = Object.entries(game.connections ?? {}).reduce((sum, [id, section]) =>
+    sum + (usersByRail.has(id) ? 0 : trackUpkeepMinute(section) * prices), 0)
+  if (standalone > 0) postExpense(game, Math.round(standalone))
   let total = 0
   for (const line of game.lines) {
     const upkeep = (maintenance.get(line.id) ?? 0) + allTrack(line).filter((section) => !section.rails).reduce((sum, section) =>
@@ -170,7 +203,7 @@ function operateHongKong(game: GameState) {
   for (const station of game.stations) {
     const entries = byStation.get(station.id) ?? []
     const operating = entries.filter((id) => active.get(id)?.has(station.id))
-    const amount = operating.length ? HKD.stationMinute * station.level + (station.interchange ? 36 : 0) : HKD.idleStationMinute
+    const amount = Math.round(prices * (operating.length ? HKD.stationMinute * station.level + (station.interchange ? 36 : 0) : HKD.idleStationMinute))
     const charging = operating.length ? operating : entries
     if (!charging.length) postExpense(game, amount)
     else charging.forEach((id, i) => postExpense(game, Math.floor(amount * (i + 1) / charging.length) - Math.floor(amount * i / charging.length), id))

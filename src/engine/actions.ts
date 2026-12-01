@@ -1,14 +1,18 @@
 import { getCity } from './city.ts'
 import { allTrack, headAnchor, openEndOf, tailAnchor } from './alignment.ts'
-import { canAfford, HKD, interchangePrice, measurePieces, salvage, spendCapital, trainPrice, trainRefund, upgradePrice } from './economy.ts'
+import { canAfford, HKD, initialFare, interchangePrice, measurePieces, salvage, spendCapital, trainPrice, trainRefund, upgradePrice } from './economy.ts'
 import { clamp } from './geometry.ts'
 import { pairsOf, stationPreview, stationSiteError } from './network.ts'
+import { demolitionCost, quoteConnection, quoteThrough, splitService } from './networkEditing.ts'
+import type { ConnectionError, ConnectionSelection } from './networkEditing.ts'
 import { abandonTrip, withdrawLineTrips } from './passengers.ts'
 import { branchStart, maxNameLength, newStation, planStationMoves, quoteBranch, quoteInsertion, quoteLine, roundPoint } from './planning.ts'
 import type { LineQuote, PlanningError } from './planning.ts'
-import { reconnectBranch, refreshBranches, splitRailPathAt, splitSectionAt, synchronizeRails } from './rails.ts'
-import { joinSections, lineStationIds, trainAssignments } from './services.ts'
+import { refreshBranches, registerRail, splitRailPathAt, splitSectionAt, synchronizeRails } from './rails.ts'
+import { joinSections, lineStationIds, routeFor, trainAssignments } from './services.ts'
 import { makeTrain, remapTrain, resetTrain } from './trains.ts'
+import { nearestOnTrack } from './track.ts'
+import { scheduleWorks } from './works.ts'
 import type { Direction, GameState, Point, Line, LineBranch, LineDesign, StationLevel, TrackMethod, TrackSection, TurnoutLocation } from './types.ts'
 
 export const HEADWAYS = [3, 5, 8, 12, 16] as const
@@ -24,14 +28,19 @@ export type Action =
   | { type: 'removeBranch'; id: string; branchId: string }
   | { type: 'removeLine'; id: string }
   | { type: 'buyTrain'; id: string; routeId?: string; loopDirection?: Direction; main?: boolean }
-  | { type: 'removeSection'; id: string; index: number | 'head' | 'tail' }
+  | { type: 'removeSection'; id: string; index: number | 'head' | 'tail'; branchId?: string }
+  | { type: 'skipStop'; id: string; lineId: string }
+  | { type: 'removeStationTracks'; id: string }
+  | { type: 'buildConnection'; selection: ConnectionSelection }
+  | { type: 'removeConnection'; id: string }
+  | { type: 'throughLine'; selection: ConnectionSelection; keep: string }
   | { type: 'headway'; id: string; headway: number }
   | { type: 'fare'; id: string; fare: number }
   | { type: 'service'; id: string; running: boolean }
   | { type: 'setTrainActive'; id: string; active: boolean }
   | { type: 'sellTrain'; id: string }
 
-export type ActionError = PlanningError | 'notFound' | 'maxLevel' | 'needsInterchange' | 'invalidHeadway' | 'invalidFare'
+export type ActionError = PlanningError | ConnectionError | 'notFound' | 'maxLevel' | 'needsInterchange' | 'invalidHeadway' | 'invalidFare'
 
 type Result = { game: GameState; id?: string; cost: number; error?: never }
   | { error: ActionError; game?: never; id?: never; cost?: never }
@@ -159,6 +168,49 @@ export function applyAction(current: GameState, action: Action): Result {
     for (const line of game.lines) if (affected.has(line.id)) { line.releaseAt = game.minute; delete line.routeReleases }
   }
 
+  const finishDemolition = (id?: string, stationCost = 0): Result => {
+    if (city.hongKong && !updateInfrastructure()) return { error: 'branchAttachment' }
+    return finish(id, demolitionCost(current, game, stationCost), true)
+  }
+
+  function cutService(line: Line, cuts: Set<TrackSection>) {
+    const parts = splitService(game, line, cuts)
+    const trainStops = new Map(game.trains.filter((train) => train.lineId === line.id).map((train) => [
+      train.id, routeFor(line, train.routeId)?.stops[train.at],
+    ]))
+    reviseService(new Set([line.id]))
+    const name = line.splitFrom ?? { name: line.name, automaticName: line.automaticName, number: line.number,
+      stops: line.stops.length > 1 ? [line.stops[0], line.stops.at(-1)!] as [string, string] : undefined }
+    const nextNumber = Math.max(0, ...game.lines.map((entry) => entry.number)) + 1
+    for (const [index, part] of parts.entries()) {
+      if (city.hongKong) part.builtCost = allTrack(part).reduce((sum, section) => sum + (section.builtCost ?? 0), 0)
+      if (index) {
+        part.id = 'line-' + game.nextId++
+        part.number = nextNumber + index - 1
+        part.name = ''
+        part.splitFrom = { ...name, ordinal: parts.length > 2 ? index : undefined }
+      }
+      part.releaseAt = game.minute
+      delete part.routeReleases
+    }
+    const index = game.lines.indexOf(line)
+    game.lines.splice(index, 1, ...parts)
+    let sold = 0
+    game.trains = game.trains.filter((train) => {
+      if (train.lineId !== line.id) return true
+      const fallback = parts.find((part) => part.stops.length >= 2)
+      const match = parts.find((part) => part.stops.length >= 2 && lineStationIds(part).includes(trainStops.get(train.id) ?? '')) ?? fallback
+      if (!match) { sold++; return false }
+      train.lineId = match.id
+      if (!match.circular) delete train.loopDirection
+      if (!match.branches?.some((branch) => branch.id === train.routeId)) delete train.routeId
+      resetTrain(train)
+      return true
+    })
+    if (sold) salvage(game, sold * trainRefund(game))
+    return parts[0]?.id
+  }
+
   const stopChanges = (design: LineDesign, quote: LineQuote) => {
     const ids = new Map(quote.newStations.map((station) => {
       const number = game.nextId++
@@ -279,19 +331,38 @@ export function applyAction(current: GameState, action: Action): Result {
         return finish(station.id, cost)
       }
       if (station.level === 3) return { error: 'maxLevel' }
-      const cost = upgradePrice(station)
+      const cost = upgradePrice(station, game)
       station.level = clamp(station.level + 1, 1, 3) as StationLevel
       if (city.hongKong) station.builtCost += cost
       return finish(station.id, cost)
     }
+    case 'skipStop':
+    case 'removeStationTracks':
     case 'removeStation': {
-      if (!game.stations.some((station) => station.id === action.id)) return { error: 'notFound' }
-      const affected = new Set(game.lines.filter((line) => lineStationIds(line).includes(action.id)).map((line) => line.id))
+      const station = game.stations.find((entry) => entry.id === action.id)
+      if (!station) return { error: 'notFound' }
+      const services = game.lines.filter((line) => lineStationIds(line).includes(action.id) &&
+        (action.type !== 'skipStop' || action.lineId === line.id))
+      if (action.type === 'skipStop' && !services.length) return { error: 'notFound' }
+      if (action.type === 'removeStationTracks') {
+        for (const line of services) cutService(line, new Set(allTrack(line).filter((section) => section.from === action.id || section.to === action.id)))
+        for (const [id, link] of Object.entries(game.connections ?? {})) {
+          if (link.from === action.id || link.to === action.id) delete game.connections![id]
+        }
+        for (const group of game.queues[action.id] ?? []) abandonTrip(game, group)
+        delete game.queues[action.id]
+        delete game.stationActivity[action.id]
+        game.stations = game.stations.filter((entry) => entry !== station)
+        return finishDemolition(action.id, station.builtCost)
+      }
+      const affected = new Set(services.map((line) => line.id))
       reviseService(affected)
-      for (const group of game.queues[action.id] ?? []) abandonTrip(game, group)
-      delete game.queues[action.id]
-      delete game.stationActivity[action.id]
-      game.stations = game.stations.filter((station) => station.id !== action.id)
+      if (action.type === 'removeStation') {
+        for (const group of game.queues[action.id] ?? []) abandonTrip(game, group)
+        delete game.queues[action.id]
+        delete game.stationActivity[action.id]
+        game.stations = game.stations.filter((entry) => entry !== station)
+      }
       game.lines = game.lines.map((line) => affected.has(line.id) ? city.hongKong ? removeHongKongStop(line, action.id) : removeStop(line, action.id) : line)
       for (const train of game.trains) {
         const line = game.lines.find((entry) => entry.id === train.lineId)
@@ -303,7 +374,14 @@ export function applyAction(current: GameState, action: Action): Result {
       const retired = game.trains.filter((entry) => !lineIds.has(entry.lineId)).length
       if (retired) salvage(game, retired * trainRefund(game))
       game.trains = game.trains.filter((train) => lineIds.has(train.lineId))
-      return finish(action.id)
+      if (city.hongKong) {
+        const kept = new Set(game.lines.flatMap((entry) => allTrack(entry).flatMap((section) => section.rails?.map(({ id }) => id) ?? [])))
+        const connections = game.connections ??= {}
+        for (const line of services) for (const section of allTrack(line)) for (const rail of section.rails ?? []) {
+          if (!kept.has(rail.id)) connections[rail.id] = { ...game.infrastructure![rail.id], rails: [{ id: rail.id, direction: 1 }] }
+        }
+      }
+      return finishDemolition(action.id, action.type === 'removeStation' ? station.builtCost : 0)
     }
     case 'saveLine': {
       let old = game.lines.find((line) => line.id === action.id)
@@ -333,8 +411,18 @@ export function applyAction(current: GameState, action: Action): Result {
           old.stops.every((id, index) => design.stops[start + index] === id) &&
           (!circular || design.stops.length === old.stops.length)
         Object.assign(old, design)
+        if (design.name && design.name !== previous.name) delete old.splitFrom
         if (city.hongKong) old.builtCost = (old.builtCost ?? 0) + quote.cost
-        if (city.hongKong && !updateInfrastructure()) return { error: 'branchAttachment' }
+        if (city.hongKong) {
+          synchronizeRails(game)
+          for (const [index, row] of quote.rows.entries()) for (const pin of row.pins ?? []) {
+            const { from, to } = route[index]
+            const section = old.track.find((entry) => entry.from === from && entry.to === to)
+            const hit = section && nearestOnTrack(section.pieces, pin.point)
+            if (!section || !hit || hit.distance > .002 || !splitRailPathAt(game, section, hit.offset, pin.id)) return { error: 'branchAttachment' }
+          }
+          if (!updateInfrastructure()) return { error: 'branchAttachment' }
+        }
         if (previous.circular !== circular) {
           const fleet = game.trains.filter((train) => train.lineId === old!.id)
           for (const [index, train] of fleet.entries()) {
@@ -355,7 +443,8 @@ export function applyAction(current: GameState, action: Action): Result {
       const id = 'line-' + game.nextId++
       const number = Math.max(0, ...game.lines.map((line) => line.number)) + 1
       game.lines.push({ ...design, id, number, headway: 5, releaseAt: game.minute,
-        ...(city.hongKong ? { builtCost: quote.cost, fare: HKD.fare, suspended: false } : {}) })
+        ...(city.hongKong ? { builtCost: quote.cost, fare: initialFare(game), suspended: false,
+          ...(action.design.scheduled ? { works: scheduleWorks(game, design.track.concat(Object.values(openEnds)), quote.newStations.length) } : {}) } : {}) })
       return finish(id, quote.cost)
     }
     case 'saveBranch': {
@@ -376,7 +465,9 @@ export function applyAction(current: GameState, action: Action): Result {
       const prior = line.branches?.find((entry) => entry.id === action.branchId)
       const track = quote.rows.map(({ section }) => ({ ...section, from: resolved(section.from), to: resolved(section.to) }))
       const branch: LineBranch = { id: prior?.id ?? 'branch-' + game.nextId++, junction, direction,
-        stops: action.design.stops.map(station), track, builtCost: (prior?.builtCost ?? 0) + quote.cost }
+        stops: action.design.stops.map(station), track, builtCost: (prior?.builtCost ?? 0) + quote.cost,
+        ...(prior?.works ? { works: prior.works } : !prior && action.design.scheduled ?
+          { works: scheduleWorks(game, track, quote.newStations.length) } : {}) }
       line.branches = (line.branches ?? []).filter((entry) => entry !== prior)
       if (!prior) line.branches.push(branch)
       else {
@@ -400,7 +491,7 @@ export function applyAction(current: GameState, action: Action): Result {
       reviseBranch(line, branch.id, true)
       line.branches = line.branches!.filter((entry) => entry !== branch)
       line.builtCost = Math.max(0, (line.builtCost ?? 0) - branch.builtCost)
-      return finish(line.id)
+      return finishDemolition(line.id)
     }
     case 'removeLine': {
       if (!game.lines.some((line) => line.id === action.id)) return { error: 'notFound' }
@@ -409,61 +500,56 @@ export function applyAction(current: GameState, action: Action): Result {
       const retired = game.trains.filter((entry) => entry.lineId === action.id).length
       if (retired) salvage(game, retired * trainRefund(game))
       game.trains = game.trains.filter((train) => train.lineId !== action.id)
-      return finish(action.id)
+      return finishDemolition(action.id)
     }
     case 'removeSection': {
-      const line = game.lines.find((line) => line.id === action.id)
+      const line = game.lines.find((entry) => entry.id === action.id)
       if (!line) return { error: 'notFound' }
-      if (typeof action.index === 'string') {
-        const end = line.openEnds?.[action.index]
-        if (!end) return { error: 'notFound' }
-        delete line.openEnds![action.index]
-        if (!allTrack(line).length) {
-          game.lines = game.lines.filter((entry) => entry !== line)
-          return finish()
-        }
-        return finish(line.id)
+      const track = action.branchId ? line.branches?.find((branch) => branch.id === action.branchId)?.track : line.track
+      const cut = typeof action.index === 'string' ? line.openEnds?.[action.index] : track?.[action.index]
+      if (!cut) return { error: 'notFound' }
+      return finishDemolition(cutService(line, new Set([cut])))
+    }
+    case 'buildConnection': {
+      const quote = quoteConnection(game, action.selection)
+      if (!quote.section) return { error: quote.error }
+      const rail = registerRail(game, quote.section)
+      const links = game.connections ??= {}
+      links[rail.id] = { ...quote.section, rails: [rail] }
+      return finish(rail.id, quote.cost)
+    }
+    case 'removeConnection': {
+      if (!game.connections?.[action.id]) return { error: 'notFound' }
+      delete game.connections[action.id]
+      return finishDemolition(action.id)
+    }
+    case 'throughLine': {
+      const quote = quoteThrough(game, action.selection, action.keep)
+      if (!quote.line) return { error: quote.error }
+      const affected = new Set([action.selection.first, action.selection.second])
+      const old = game.lines.filter((line) => affected.has(line.id))
+      const secondary = old.find((line) => line.id !== action.keep)!
+      reviseService(affected)
+      const line = { ...quote.line, builtCost: old.reduce((sum, entry) => sum + (entry.builtCost ?? 0), 0) + quote.cost,
+        releaseAt: game.minute, routeReleases: undefined }
+      const { id, number, name, automaticName, color, splitFrom } = secondary
+      const archive = game.archivedLines ??= []
+      archive.push({ line: { id, number, name, automaticName, color, splitFrom }, into: line.id, mergedAt: game.minute })
+      game.lines = game.lines.filter((entry) => entry.id !== secondary.id).map((entry) => entry.id === line.id ? line : entry)
+      if (quote.branchId) game.nextId++
+      const used = new Set(allTrack(line).flatMap((section) => section.rails?.map(({ id }) => id) ?? []))
+      for (const [id, connection] of Object.entries(game.connections ?? {})) {
+        if (connection.rails?.every((rail) => used.has(rail.id))) delete game.connections![id]
       }
-      if (!line.track[action.index]) return { error: 'notFound' }
-      const cut = action.index + 1
-      const parts = line.circular ? [{ stops: [...line.stops.slice(cut), ...line.stops.slice(0, cut)],
-        track: [...line.track.slice(cut), ...line.track.slice(0, action.index)], openEnds: undefined }] : [
-        { stops: line.stops.slice(0, cut), track: line.track.slice(0, action.index), openEnds: { head: line.openEnds?.head } },
-        { stops: line.stops.slice(cut), track: line.track.slice(cut), openEnds: { tail: line.openEnds?.tail } },
-      ].filter((part) => part.track.length || part.openEnds.head || part.openEnds.tail).sort((a, b) => b.track.length - a.track.length)
-      reviseService(new Set([line.id]))
-      if (!parts[0]?.track.length) {
-        const retired = game.trains.filter((train) => train.lineId === line.id).length
-        game.trains = game.trains.filter((train) => train.lineId !== line.id)
-        if (retired) salvage(game, retired * trainRefund(game))
-      }
-      if (!parts.length) {
-        game.lines = game.lines.filter((entry) => entry !== line)
-        return finish()
-      }
-      const retained = { ...line, ...parts[0], circular: false }
-      const branches = line.branches ?? []
-      const attached = (part: typeof parts[number]) => branches.filter((branch) => reconnectBranch(game.infrastructure ?? {},
-        { ...line, ...part, circular: false }, branch))
-      const keptBranches = attached(parts[0])
-      const splitBranches = parts[1] ? attached(parts[1]) : []
-      if (keptBranches.length + splitBranches.length !== branches.length) return { error: 'branchAttachment' }
-      retained.branches = keptBranches
-      if (city.hongKong) retained.builtCost = allTrack(retained).reduce((sum, section) => sum + (section.builtCost ?? 0), 0)
-      Object.assign(line, retained)
-      for (const train of game.trains) if (train.lineId === line.id) {
-        delete train.loopDirection
-        if (train.routeId && !keptBranches.some((branch) => branch.id === train.routeId)) delete train.routeId
+      const fleet = game.trains.filter((train) => affected.has(train.lineId))
+      for (const [index, train] of fleet.entries()) {
+        if (quote.branchId && train.lineId !== quote.trunk) train.routeId = quote.branchId
+        train.lineId = line.id
+        if (line.circular) train.loopDirection = index % 2 ? -1 : 1
         resetTrain(train)
       }
-      if (parts[1]) {
-        const at = 'line-' + game.nextId++
-        const number = Math.max(...game.lines.map((entry) => entry.number)) + 1
-        const part = { ...line, ...parts[1], branches: splitBranches }
-        const builtCost = allTrack(part).reduce((sum, section) => sum + (section.builtCost ?? 0), 0)
-        game.lines.push({ ...part, id: at, number, name: '', builtCost, automaticName: true, suspended: true })
-      }
-      return finish(line.id)
+      if (!updateInfrastructure()) return { error: 'throughTopology' }
+      return finish(line.id, quote.cost, true)
     }
     case 'buyTrain': {
       const line = game.lines.find((line) => line.id === action.id)

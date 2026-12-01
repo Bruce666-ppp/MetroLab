@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01
+
+- Added persistent planning drafts, separate drawing and construction confirmation, local error inspection and section repair.
+- Added local station and track editing, selective demolition and line splitting. Added physical track links and explicit through-running approvals, with archived identities and atomic undo and redo.
+- Added the 1979 opening calendar, historically varying city and travel demand, six wall-time speed settings, scheduled construction and cancellable calendar advances with operating reports.
+- Classified marine, deep, mountain and portal works in construction quotes. Added station boarding, track flow and underserved demand layers.
+- Added direct construction mode selection when clicking an existing railway and a single interchange symbol for any number of serving lines.
+- Updated schema 7 migrations, the English and Hong Kong Traditional Chinese interface, and engine and browser regression coverage.
+
 ## 2026-11-30
 
 - Added single-circuit loop construction with station snapping, two travel directions and the ability to reopen a loop by removing a section.

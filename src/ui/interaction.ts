@@ -1,22 +1,34 @@
 import { headAnchor, openEndOf, sectionKey } from '../engine/alignment.ts'
 import { distance, interpolate } from '../engine/geometry.ts'
-import { LINE_COLORS } from '../engine/network.ts'
+import { LINE_COLORS, pairKey, pairsOf } from '../engine/network.ts'
 import { branchLocation, branchStart, openEndPoints, quoteBranch, quoteLine } from '../engine/planning.ts'
 import type { LineQuote } from '../engine/planning.ts'
-import { nearestOnTrack, trackStraight } from '../engine/track.ts'
+import { nearestOnTrack, pieceTangent, trackLength, trackStraight } from '../engine/track.ts'
 import type { GameState, Line, LineBranch, LineDesign, Point, TrackMethod, TurnoutLocation } from '../engine/types.ts'
 
-export type Tool = 'select' | 'station' | 'line' | 'move'
+export type Tool = 'select' | 'station' | 'line' | 'move' | 'modify' | 'demolish' | 'connect'
 export type Selection = { type: 'station' | 'line' | 'train' | 'district' | 'track'; id: string } | undefined
 export interface ControlSelection { key: string; index: number }
+export interface ConstructionConnection {
+  point: Point
+  stationId?: string
+  candidates: { lineId: string; location?: TurnoutLocation }[]
+  chosen: string
+}
 
 export interface LineDraft extends LineDesign {
   kind: 'draw' | 'edit'
+  phase?: 'drawing' | 'review' | 'modifying'
+  gaps?: string[]
+  localSection?: string
+  localStation?: string
+  redrawing?: boolean
   id?: string
   branch?: true
   branchId?: string
   turnout?: TurnoutLocation
   relocatingTurnout?: boolean
+  connection?: ConstructionConnection
   anchor?: string
   insertion?: number
   replacement?: number
@@ -41,6 +53,23 @@ export type MapTarget = {
   draggedControl?: ControlSelection
   skipStationOffer?: boolean
   turnout?: { lineId: string; location: TurnoutLocation }
+  connection?: ConstructionConnection
+  editTarget?: EditTarget
+}
+
+type SectionTarget = { type: 'section'; id: string; index: number | 'head' | 'tail'; branchId?: string; from: string; to: string }
+export type EditTarget = { type: 'station'; id: string } | { type: 'draftSection'; key: string } | SectionTarget |
+  { type: 'control'; control: ControlSelection } | { type: 'builtControl'; section: SectionTarget; control: ControlSelection; point: Point } |
+  { type: 'connection'; id: string }
+
+export const canDraw = (draft?: LineDraft) => Boolean(draft && draft.phase !== 'review')
+export const isReview = (draft: LineDraft) => draft.phase === 'review'
+
+export function activeGaps(game: GameState, draft: LineDraft) {
+  if (!draft.gaps?.length) return []
+  const stops = draftDesign(game, draft).stops
+  const chain = draft.branch ? [branchStart, ...stops] : stops
+  return pairsOf(chain, draft.circular).filter(([from, to]) => draft.gaps!.includes(pairKey(from, to)))
 }
 
 export function availableLineColor(game: GameState) {
@@ -72,8 +101,71 @@ export function draftDesign(game: GameState, draft: LineDraft): LineDesign {
 
 export function quoteDraft(game: GameState, draft: LineDraft, line = game.lines.find((entry) => entry.id === draft.id),
   guide?: { id: string; point: Point }): LineQuote {
-  return draft.branch ? quoteBranch(game, line, draft, draft.turnout, draft.branchId, guide) :
+  const quote = draft.branch ? quoteBranch(game, line, draft, draft.turnout, draft.branchId, guide) :
     quoteLine(game, draftDesign(game, draft), line)
+  const gaps = activeGaps(game, draft)
+  const visible = gaps.filter(([from, to]) => !draft.redrawing || draft.localSection !== sectionKey(from, to))
+  if (!visible.length) return quote
+  const missing = new Set(visible.map(([from, to]) => pairKey(from, to)))
+  const rows = quote.rows.filter(({ section }) => !missing.has(pairKey(section.from, section.to)))
+  return { ...quote, rows, length: rows.reduce((sum, row) => sum + trackLength(row.section.pieces), 0),
+    restrictions: quote.restrictions.filter(({ from, to }) => !missing.has(pairKey(from, to))) }
+}
+
+export function resumeDraft(draft: LineDraft, reverse = false): LineDraft {
+  if (reverse && !draft.branch && !draft.id && !draft.circular && !draft.pending.length &&
+      !draft.alignmentEnds?.head?.length && !draft.alignmentEnds?.tail?.length) {
+    return { ...draft, stops: draft.stops.slice().reverse(), phase: 'drawing', localSection: undefined, localStation: undefined, redrawing: false }
+  }
+  return { ...draft, phase: 'drawing', localSection: undefined, localStation: undefined, redrawing: false }
+}
+
+export function editDraftSection(game: GameState, draft: LineDraft, key: string, redraw = false): LineDraft {
+  const full = quoteDraft(game, { ...draft, gaps: [] })
+  const tangents = { ...draft.tangents }
+  for (const { section } of full.rows) {
+    if (!section.pieces.length) continue
+    tangents[sectionKey(section.from, section.to)] ??= {
+      start: pieceTangent(section.pieces[0]), end: pieceTangent(section.pieces.at(-1)!, true),
+    }
+  }
+  const next: LineDraft = { ...draft, phase: 'modifying', localSection: key, localStation: undefined, redrawing: redraw,
+    placingStation: false, placingControl: false, insertion: undefined, replacement: undefined, control: undefined, tangents }
+  return redraw ? setDraftSectionControls(next, []) : next
+}
+
+export function setDraftSectionControls(draft: LineDraft, points: Point[]) {
+  const key = draft.localSection!
+  const reuse = { ...draft.reuse }
+  delete reuse[key]
+  delete reuse[key.split('|').reverse().join('|')]
+  return { ...draft, reuse, controls: { ...draft.controls, [key]: points } }
+}
+
+export function finishDraftSection(draft: LineDraft): LineDraft {
+  const [from, to] = draft.localSection?.split('|') ?? []
+  return { ...draft, phase: 'review', localSection: undefined, localStation: undefined, control: undefined, redrawing: false,
+    gaps: from && to ? draft.gaps?.filter((key) => key !== pairKey(from, to)) : draft.gaps }
+}
+
+export function restoreDraft(game: GameState, stored: unknown): LineDraft | undefined {
+  if (!stored || typeof stored !== 'object') return
+  const plan = stored as LineDraft
+  const name = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z\d@-]+$/.test(id)
+  const point = (value: Point) => Number.isFinite(value?.x) && Number.isFinite(value?.y)
+  const table = <T,>(record: Record<string, T> | undefined, test: (value: T) => boolean) =>
+    record === undefined || record !== null && typeof record === 'object' && !Array.isArray(record) && Object.values(record).every(test)
+  const points = (value: Point[]) => Array.isArray(value) && value.every(point)
+  if (!['draw', 'edit'].includes(plan.kind) || typeof plan.name !== 'string' || !/^#[a-f\d]{6}$/i.test(plan.color) ||
+      typeof plan.circular !== 'boolean' || !Array.isArray(plan.stops) || !plan.stops.every(name) || !points(plan.pending) ||
+      !plan.controls || !table(plan.controls, points) || !plan.proposed || !table(plan.proposed, point) ||
+      !table(plan.stationMoves, point) || !table(plan.stationNames, (value) => Boolean(value && typeof value.en === 'string' && typeof value.zh === 'string')) ||
+      !table(plan.reuse, (value) => Array.isArray(value) && value.every((ref) => name(ref?.id) && [1, -1].includes(ref.direction))) ||
+      !table(plan.tangents, (value) => Boolean(value && point(value.start) && point(value.end))) || !table(plan.alignmentEnds, points) ||
+      plan.gaps !== undefined && (!Array.isArray(plan.gaps) || !plan.gaps.every((key) => typeof key === 'string' && key.split('|').length === 2)) ||
+      plan.id && !game.lines.some((line) => line.id === plan.id) ||
+      plan.stops.some((id) => !Object.hasOwn(plan.proposed, id) && !game.stations.some((station) => station.id === id))) return
+  return { ...plan, phase: 'review', connection: undefined, control: undefined, placingControl: false, relocatingTurnout: false }
 }
 
 export function loopTarget(game: GameState, draft: LineDraft) {
@@ -184,6 +276,7 @@ export function addGeometryControl(game: GameState, draft: LineDraft, point: Poi
   const quote = quoteDraft(game, draft, existing)
   let closest: { gap: number; controls: Point[]; key: string } | undefined
   for (const { section } of quote.rows) {
+    if (draft.localSection && draft.localSection !== sectionKey(section.from, section.to)) continue
     if (openEndOf(section)) continue
     const hit = nearestOnTrack(section.pieces, point)
     if (!hit || (closest && closest.gap <= hit.distance)) continue

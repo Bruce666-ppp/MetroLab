@@ -5,6 +5,8 @@ import { distance, isWater, walkDistance } from './geometry.ts'
 import { hongKongStationSiteError, walkCells, walkingMinutes, walkRadius } from './hongKong.ts'
 import { ENGINEERING, kmhToUnitsPerMinute, trackLength } from './track.ts'
 import { routeFor } from './services.ts'
+import { historicalProfile, historicalZone } from './hkHistory.ts'
+import { serviceOpen } from './works.ts'
 import type { City, Direction, GameState, Line, Point, Station, TrackMethod } from './types.ts'
 
 export const LINE_COLORS = ['#2864d4', '#07865e', '#e47825', '#a552b7', '#ce4450', '#00879d', '#a16e14', '#4053a6']
@@ -70,7 +72,7 @@ export function stationPreview(city: City, game: GameState, position: Point, ign
     error = 'tooClose'
   }
   if (!error && city.hongKong && method) error = stationGroundError(position, method)
-  return { district: area.id, radius, population, jobs, cost: stationPrice(city, position, jobs, method), error }
+  return { district: area.id, radius, population, jobs, cost: stationPrice(city, position, jobs, method, game), error }
 }
 
 export interface AccessLink {
@@ -93,8 +95,10 @@ export function servedStationIds(game: GameState) {
     routes.set(train.lineId, existing)
   }
   const served = new Set<string>()
-  for (const line of game.lines) if (!line.suspended) {
-    for (const routeId of routes.get(line.id) ?? []) routeFor(line, routeId)?.stops.forEach((station) => served.add(station))
+  for (const line of game.lines) {
+    for (const routeId of routes.get(line.id) ?? []) if (serviceOpen(line, game.minute, routeId)) {
+      routeFor(line, routeId)?.stops.forEach((station) => served.add(station))
+    }
   }
   return served
 }
@@ -168,13 +172,16 @@ export function cityCoverage(city: City, game: GameState, access: Record<string,
   let served = 0
   let jobs = 0
   let servedJobs = 0
+  const profile = city.hongKong ? historicalProfile(game) : undefined
   for (const district of city.districts) {
-    const residents = populationOf(district, game)
+    const activity = profile && historicalZone(profile, district.id)
+    const residents = activity?.residents ?? populationOf(district, game)
     population += residents
     served += residents * (access[district.id]?.fraction ?? 0)
     if (city.hongKong) {
-      jobs += district.jobs
-      servedJobs += district.jobs * (access[district.id]?.jobs ?? 0)
+      const availableJobs = activity?.jobs ?? jobsOf(district, game)
+      jobs += availableJobs
+      servedJobs += availableJobs * (access[district.id]?.jobs ?? 0)
     }
   }
   return { population, coverage: population ? served / population : 0, jobs, jobCoverage: jobs ? servedJobs / jobs : 0 }

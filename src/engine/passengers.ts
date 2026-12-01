@@ -41,7 +41,7 @@ export function trackStationActivity(game: GameState, id: string, activity: Acti
 }
 
 export function abandonTrip(game: GameState, group: PassengerGroup, count = group.count) {
-  if (count) retainAlternative(game, count, group.alternative)
+  if (count) retainAlternative(game, count, group.alternative, group.origin)
 }
 
 function attraction(game: GameState, area: District, purpose: Purpose) {

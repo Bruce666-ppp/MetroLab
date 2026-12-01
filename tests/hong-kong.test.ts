@@ -5,7 +5,7 @@ import type { Action } from '../src/engine/actions.ts'
 import { allTrack, trackHits } from '../src/engine/alignment.ts'
 import { lineDetails, networkReach } from '../src/engine/analytics.ts'
 import { getCity } from '../src/engine/city.ts'
-import { applyOperatingMinute, HKD, measurePieces } from '../src/engine/economy.ts'
+import { applyOperatingMinute, HKD, measurePieces, trainRefund } from '../src/engine/economy.ts'
 import { elevationAt, existingMtrStationAt, HONG_KONG, hongKong, hongKongName, officialMtrStationAt, surfaceAt, surveyPoint, walkCells } from '../src/engine/hongKong.ts'
 import { activityPopulation, demandDirections, demandPeriod, demandSurface, TCS_WEEKDAY } from '../src/engine/hongKongDemand.ts'
 import { coveredCells, stationPreview } from '../src/engine/network.ts'
@@ -148,11 +148,13 @@ test('independent track, shared track and express stopping patterns keep separat
   const path = railReuseOptions(game, a, b, line)[0].path
   const reuse = { ...service, reuse: { [a + '|' + b]: path } }
   const quote = quoteLine(game, reuse, game.lines[1])
-  assert.equal(quote.cost, 0)
+  assert.equal(quote.infrastructure.track, 0)
+  assert.equal(quote.cost, quote.demolition)
+  assert.ok(quote.demolition > 0)
   assert.ok(quote.reusedLength > 0 && quote.operatingHourly > 0)
   const balance = game.funds
   game = act(game, { type: 'saveLine', id: line, design: reuse })
-  assert.equal(game.funds, balance)
+  assert.equal(game.funds, balance - quote.demolition)
   assert.equal(Object.keys(game.infrastructure!).length, 2)
   const before = structuredClone(original), after = structuredClone(game)
   applyOperatingMinute(before, 0, 0)
@@ -308,13 +310,16 @@ test('the marine tunnel premium, site charges and construction modes reconcile t
   const design = plan(central, tsimShaTsui)
   const tunnel = quoteLine(game, design)
   assert.equal(tunnel.error, undefined)
-  assert.ok(tunnel.infrastructure.water > 1_000_000_000)
+  assert.ok(tunnel.infrastructure.water > 0)
+  assert.ok(tunnel.marineLength > 75)
   assert.equal(tunnel.cost, tunnel.infrastructure.track + tunnel.stationsCost + tunnel.interchangeCost)
   assert.equal(tunnel.remaining, game.funds - tunnel.cost)
   for (const mode of ['elevated', 'atGrade'] as const) {
     const result = applyAction(game, { type: 'saveLine', design: { ...design, method: mode } })
-    assert.equal(result.error, 'surfaceWater')
-    assert.equal(quoteLine(game, { ...design, method: mode }).infrastructure.water, 0)
+    assert.equal(result.error, 'surfaceObstruction')
+    const crossing = quoteLine(game, { ...design, method: mode })
+    assert.ok(crossing.infrastructure.water > 0 && crossing.marineLength > 75)
+    assert.ok(crossing.rows.flatMap(({ section }) => section.pieces).some((piece) => piece.structure === 'subsea' && piece.method === 'underground'))
   }
   assert.equal(applyAction({ ...game, funds: 1 }, { type: 'saveLine', design }).error, 'funds')
   const surface = quoteLine(game, plan(kowloonCity, wongTaiSin, 'atGrade'))
@@ -373,7 +378,7 @@ test('rail demand responds to destinations and service choices with fares charge
   assert.ok(running.today.expenses > infrequent.today.expenses && infrequent.today.expenses > paused.today.expenses)
   assert.equal(paused.today.arrived, 0)
   assert.equal(paused.today.fares, 0)
-  assert.equal(running.today.fares, HKD.fare * running.today.arrived)
+  assert.equal(running.today.fares, seeded.lines[0].fare! * running.today.arrived)
   assert.equal(running.hongKong!.lineActivity[id].fares, running.today.fares)
   assert.equal(running.hongKong!.lineActivity[id].expenses, running.today.expenses)
   assert.equal(running.today.subsidy + running.today.rewards, 0)
@@ -394,7 +399,7 @@ test('two lines with a paid interchange route riders and save the bilingual and 
     { stationId: game.stations[2].id, minutes: 4 },
   ])
   assert.deepEqual(journey?.legs.map((leg) => leg.lineId), [first, second])
-  assert.equal(journey?.tickets.reduce((sum, ticket) => sum + ticket.fare, 0), 22)
+  assert.equal(journey?.tickets.reduce((sum, ticket) => sum + ticket.fare, 0), game.lines[0].fare! + game.lines[1].fare!)
   game = advanceGame(game, 50)
   const data = new Map<string, string>()
   const storage = { setItem: (key: string, value: string) => data.set(key, value), getItem: (key: string) => data.get(key) ?? null, removeItem: (key: string) => data.delete(key) }
@@ -510,7 +515,7 @@ test('taking a line back to track without service removes its fleet and preserve
     alignmentEnds: { head: [kowloonCity, wongTaiSin] } } })
   assert.equal(game.trains.length, 0)
   assert.equal(game.stations.length, 2)
-  assert.equal(game.lifetime.salvage, HKD.resale * 2)
+  assert.equal(game.lifetime.salvage, trainRefund(game) * 2)
   assert.equal(networkReach(game).served.size, 0)
   game = act(game, { type: 'removeSection', id: line.id, index: 'head' })
   assert.equal(game.lines.length, 0)

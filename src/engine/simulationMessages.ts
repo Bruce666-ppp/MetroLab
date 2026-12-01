@@ -1,10 +1,14 @@
 import type { GameState } from './types.ts'
+import type { AdvanceMonths, CalendarProgress } from './calendarAdvance.ts'
+import type { OperatingReport } from './types.ts'
 
 type RuntimeState = Omit<GameState, 'version' | 'cityId' | 'mode' | 'nextId' | 'stations' | 'lines' | 'infrastructure' | 'revision'>
 type RuntimeUpdate = RuntimeState & { releaseTimes: number[]; routeReleaseTimes: (Record<string, number> | undefined)[] }
 
-export type SimulationRequest = { minutes: number; game?: GameState }
-export type SimulationResponse = 'ready' | { kind: 'advanced'; runtime: RuntimeUpdate; simulationMs: number }
+export type SimulationRequest = { minutes: number; game?: GameState } | { kind: 'calendar'; months: AdvanceMonths; game: GameState }
+export type SimulationResponse = 'ready' | { kind: 'advanced'; runtime: RuntimeUpdate; simulationMs: number } |
+  { kind: 'calendarProgress'; progress: CalendarProgress } | { kind: 'calendarDone'; game: GameState; report: OperatingReport } |
+  { kind: 'calendarError' }
 
 export function clockSnapshot(game: GameState): RuntimeUpdate {
   const { version, cityId, mode, nextId, stations, lines, infrastructure, revision, ...runtime } = game
