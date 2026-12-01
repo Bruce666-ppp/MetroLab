@@ -4,7 +4,7 @@
 
 - Development branch: `codex/hong-kong-core-simulation`.
 - Starting commit: `12e6073cf19cba6eb138f8ec07acb6318d1b00f7`, the verified GitHub Pages release.
-- Current phase: final verification and Pages publication.
+- The updated simulation is published and verified on GitHub Pages.
 - The release already includes Gregorian dates, a wall-clock scheduler, measured old and new speeds, cancellable calendar advances, geographic catchments, historical population anchors, aggregated OD demand, a routing and passenger engine, and the drafting and track editing workflows. The preceding release passed 60 engine tests and two Chromium suites.
 - The primary open issue is the inaugural fleet. A completed line has no automatic vehicle procurement or service plan, so it can accrue upkeep with an empty fleet and attract no rail trips.
 - Data provenance for the baseline is in [Hong Kong historical data](docs/HONG-KONG-HISTORY.md) and [geographic data](docs/HONG-KONG-DATA.md). Published inputs, derived estimates and gameplay assumptions will remain identified.
@@ -28,6 +28,8 @@
 - Chromium completed the two-line 1979 scenario through one month, one year and three months. The respective reports counted 101,644, 1,261,992 and 324,988 completed journeys with 23,812, 297,929 and 77,127 modeled transfers. The test also reopened the saved 1980 game, changed languages, inspected a sourced historical event and exercised a ten-line interchange.
 - A separate same-start comparison recorded 101,599 sampled versus 101,756 exact completed journeys during one calendar month. Expenses differed by 0.02%. Both runs reached the same clock and fleet size. [Calendar verification and model limits](docs/HONG-KONG-HISTORY.md)
 - Chromium map checks were run with 100, 300 and 500 stations. The 500-station comparison recorded drag at 53.50 FPS, zoom at 60.00 FPS and 1× active play at 60.00 FPS. The separate 38-vehicle test averaged 58.65 FPS over 46.01 seconds and recorded a 433.5 ms longest frame. [Detailed measurements and reproduction](docs/PERFORMANCE.md)
-- The previous checkpoints are `6c6bc98` for time, `fd1d13b` for history, `e106412` for OD, `3eafb54` for fleets, `ea18669` for dispatch, `d4c6a2c` for accounts and `723712a` for map interaction. The remaining release step is to verify the main build and Pages deployment.
+- The development checkpoints are `6c6bc98` for time, `fd1d13b` for history, `e106412` for OD, `3eafb54` for fleets, `ea18669` for dispatch, `d4c6a2c` for accounts, `723712a` for map interaction and `483058d` for release hardening.
+- The release passed `npm ci`, all 80 engine tests, `npm run build`, and both Chromium suites. The final history rerun took 10.9 seconds for one month, 32.8 seconds for one year and 20.1 seconds for three months.
+- GitHub Actions tested and deployed `483058d`. The public page returned HTTP 200 and referenced the same assets as the local build. A new public Chromium session built a line in 1979, received a paid three-train fleet and a seven-minute headway, displayed a moving train and recorded completed journeys. [Deployment run](https://github.com/Bruce666-ppp/MetroLab/actions/runs/46675529300)
 
 Use [the implementation checklist](IMPLEMENTATION_CHECKLIST.md) to resume from the first unchecked requirement. This log distinguishes prior release results from tests run on this branch.

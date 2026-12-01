@@ -51,5 +51,5 @@ An item is complete after implementation and its stated validation. The working 
 - [x] Preserve old saves and round-trip new vehicle, line, historical, passenger, finance and reporting fields without duplicate charges.
 - [x] Run engine and browser tests, capture gameplay, and measure real timing and memory.
 - [x] Record independently verified checkpoints in Git.
-- [ ] Verify the tested release on GitHub Pages.
+- [x] Verify the tested release on GitHub Pages with matching assets and actual new-line dispatch. [Verified run](https://github.com/Bruce666-ppp/MetroLab/actions/runs/46675529300)
 - [x] List remaining modelling and verification gaps in the final record.
