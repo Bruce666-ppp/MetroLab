@@ -1,5 +1,5 @@
 import { citiesList } from './city.ts'
-import { LEGACY_EPOCH } from './calendar.ts'
+import { DAY, LEGACY_EPOCH } from './calendar.ts'
 import { reviewFleet } from './fleetPlanning.ts'
 import { headAnchor, legacyTrack, tailAnchor } from './alignment.ts'
 import { blankTotals, HKD, trackMethods } from './economy.ts'
@@ -10,8 +10,11 @@ import { refreshBranches, resolveRails, synchronizeRails } from './rails.ts'
 import { routeFor } from './services.ts'
 import { blankOperations, SAVE_VERSION } from './simulation.ts'
 import { emptyModes } from './reports.ts'
+import { demandWindows } from './hongKongDemand.ts'
+import { stock } from './rollingStock.ts'
+import { dutyKey, fleetLimit, validOperatingSettings } from './servicePlan.ts'
 import { pieceLength, pointOnPiece } from './track.ts'
-import type { ConstructionWorks, GameState, Layer, Point, TrackSection } from './types.ts'
+import type { ConstructionWorks, GameState, Layer, Line, Point, TrackSection, Train } from './types.ts'
 
 export const SAVE_KEY = 'metrolab.save'
 export const SETTINGS_KEY = 'metrolab.settings'
@@ -75,6 +78,38 @@ export function saveGame(storage: StorageIO, game: GameState, at = new Date(), p
 const validPoint = (point: Point) => Number.isFinite(point?.x) && Number.isFinite(point?.y)
 const validWorks = (works?: ConstructionWorks) => !works || Number.isFinite(works.start) && Number.isFinite(works.end) &&
   works.start >= 0 && works.end > works.start
+const nonnegative = (value: number) => Number.isFinite(value) && value >= 0
+const countBetween = (value: number, min: number, max: number) => Number.isInteger(value) && value >= min && value <= max
+
+function validOperations(line: Line) {
+  if (line.operations === undefined) return true
+  const { mode, settings, plan, reviewAt } = line.operations
+  if ((mode !== 'auto' && mode !== 'manual') || !settings || Array.isArray(settings) || !validOperatingSettings(settings) ||
+    (reviewAt !== undefined && !nonnegative(reviewAt))) return false
+  if (!plan) return true
+  return Object.hasOwn(stock, plan.model) && stock[plan.model].formations.includes(plan.cars) &&
+    countBetween(plan.first, 0, DAY - 1) && countBetween(plan.last, 0, DAY - 1) && plan.first !== plan.last &&
+    countBetween(plan.fleet, 0, fleetLimit) && countBetween(plan.reserves, 0, plan.fleet) &&
+    [plan.purchase, plan.dailyOperating, plan.dailyRevenue, plan.required].every(nonnegative) &&
+    Array.isArray(plan.duties) && new Set(plan.duties.map((duty) => duty.key)).size === plan.duties.length &&
+    plan.duties.every((duty) => (duty.direction === 1 || line.circular && duty.direction === -1) &&
+      (!duty.routeId || line.branches?.some((branch) => branch.id === duty.routeId)) &&
+      duty.key === dutyKey(duty.routeId, duty.direction < 0) && duty.cycle > 0 && Number.isFinite(duty.cycle) &&
+      demandWindows.every((period) => {
+        const band = duty.bands?.[period]
+        return band && countBetween(band.trains, 0, plan.fleet) && (band.interval === null ||
+          Number.isFinite(band.interval) && band.interval > 0) &&
+          [band.target, band.capacity, band.demand, band.trips].every(nonnegative)
+      }))
+}
+
+function validVehicle(train: Train, line: Line) {
+  const { vehicle, reassign } = train
+  return (!vehicle || Object.hasOwn(stock, vehicle.model) && stock[vehicle.model].formations.includes(vehicle.cars) &&
+    nonnegative(vehicle.acquired) && Number.isFinite(vehicle.price) && vehicle.price > 0) &&
+    (!reassign || (reassign.direction === 1 || line.circular && reassign.direction === -1) &&
+      (!reassign.routeId || line.branches?.some((branch) => branch.id === reassign.routeId)))
+}
 
 function validSection(section: TrackSection, from: string, to: string, start?: Point, end?: Point) {
   return section.from === from && section.to === to && Array.isArray(section.controls) && section.controls.every(validPoint) &&
@@ -98,6 +133,8 @@ function validGame(game: GameState, requireTrack: boolean) {
       !Array.isArray(game.egress) || !Array.isArray(game.history) || !Array.isArray(game.milestones) ||
       !game.today || !game.lifetime || !game.queues || !game.growth || !game.carry || !game.districtDemand ||
       !Number.isFinite(game.hourArrivals) || !Number.isFinite(game.hourBalance)) return false
+  if (game.blockReleases && (Array.isArray(game.blockReleases) || !Object.entries(game.blockReleases).every(([id, release]) =>
+    /^track-\d+:(1|-1)$/.test(id) && nonnegative(release)))) return false
   const stationIds = new Map(game.stations.map((station) => [station.id, station]))
   const knownLines = new Map(game.lines.map((line) => [line.id, line]))
   const hongKong = game.cityId === HONG_KONG
@@ -111,6 +148,7 @@ function validGame(game: GameState, requireTrack: boolean) {
       typeof line.name === 'string' && /^#[a-f\d]{6}$/i.test(line.color) && Number.isFinite(line.releaseAt) &&
       Number.isFinite(line.headway) && line.headway > 0 &&
       validWorks(line.works) &&
+      validOperations(line) &&
       (!line.routeReleases || Object.values(line.routeReleases).every(Number.isFinite)) &&
       (line.branches === undefined || Array.isArray(line.branches) && (!line.branches.length || hongKong && !line.circular) &&
         new Set(line.branches.map((branch) => branch?.id)).size === line.branches.length && line.branches.every((branch) =>
@@ -142,7 +180,8 @@ function validGame(game: GameState, requireTrack: boolean) {
         line.stops.length >= 2 && train.at < line.stops.length + (branch ? branch.stops.length : 0) &&
         (train.direction === 1 || train.direction === -1) &&
         (train.loopDirection === undefined || line.circular && (train.loopDirection === 1 || train.loopDirection === -1)) &&
-        train.capacity > 0 && train.speed > 0 && Array.isArray(train.loads) && Number.isFinite(train.duration) && Number.isFinite(train.remaining)
+        train.capacity > 0 && Number.isFinite(train.capacity) && train.speed > 0 && Number.isFinite(train.speed) &&
+        Array.isArray(train.loads) && Number.isFinite(train.duration) && Number.isFinite(train.remaining) && validVehicle(train, line)
     })
 }
 

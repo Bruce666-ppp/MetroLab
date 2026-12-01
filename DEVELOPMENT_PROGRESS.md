@@ -4,7 +4,7 @@
 
 - Development branch: `codex/hong-kong-core-simulation`.
 - Starting commit: `12e6073cf19cba6eb138f8ec07acb6318d1b00f7`, the verified GitHub Pages release.
-- Current phase: release checks, save and performance hardening, following the map checkpoint.
+- Current phase: final verification and Pages publication.
 - The release already includes Gregorian dates, a wall-clock scheduler, measured old and new speeds, cancellable calendar advances, geographic catchments, historical population anchors, aggregated OD demand, a routing and passenger engine, and the drafting and track editing workflows. The preceding release passed 60 engine tests and two Chromium suites.
 - The primary open issue is the inaugural fleet. A completed line has no automatic vehicle procurement or service plan, so it can accrue upkeep with an empty fleet and attract no rail trips.
 - Data provenance for the baseline is in [Hong Kong historical data](docs/HONG-KONG-HISTORY.md) and [geographic data](docs/HONG-KONG-DATA.md). Published inputs, derived estimates and gameplay assumptions will remain identified.
@@ -24,6 +24,10 @@
 - Finance verification: 33 targeted operations and Hong Kong tests and TypeScript passed. Tests reconcile the categories with cash and verify daily, monthly, quarterly and annual period transitions and saved comparisons.
 - Map checkpoint: added activity, OD and train overlays, local historical catchments, station peak counts, estimated service intervals, current train and line information and bilingual controls. The browser smoke suite passed construction, station displays, loop and branch service, turnouts, exchanges, shared rails, edit history and saves.
 - Workspace Chromium verification passed the 18-stop draft and split/through-running acceptance. The 1979 session built two connecting lines, commissioned vehicles, changed and restored operating settings, observed trains and advanced one month. That run recorded 101,652 completed journeys and 23,824 transfers over the month with 20 sampled days. The full year and final performance measurements are next.
-- Next work: shorten repeat calendar samples when the actual plan is unchanged, harden schema validation and verify the full browser suites and large-map performance.
+- Save and calendar hardening validate vehicle, slot, signal and timetable data. Calendar replay keys now reuse measured days across scheduled reviews when the actual fleet and departures remain equivalent.
+- Chromium completed the two-line 1979 scenario through one month, one year and three months. The respective reports counted 101,644, 1,261,992 and 324,988 completed journeys with 23,812, 297,929 and 77,127 modeled transfers. The test also reopened the saved 1980 game, changed languages, inspected a sourced historical event and exercised a ten-line interchange.
+- A separate same-start comparison recorded 101,599 sampled versus 101,756 exact completed journeys during one calendar month. Expenses differed by 0.02%. Both runs reached the same clock and fleet size. [Calendar verification and model limits](docs/HONG-KONG-HISTORY.md)
+- Chromium map checks were run with 100, 300 and 500 stations. The 500-station comparison recorded drag at 53.50 FPS, zoom at 60.00 FPS and 1× active play at 60.00 FPS. The separate 38-vehicle test averaged 58.65 FPS over 46.01 seconds and recorded a 433.5 ms longest frame. [Detailed measurements and reproduction](docs/PERFORMANCE.md)
+- The previous checkpoints are `6c6bc98` for time, `fd1d13b` for history, `e106412` for OD, `3eafb54` for fleets, `ea18669` for dispatch, `d4c6a2c` for accounts and `723712a` for map interaction. The remaining release step is to verify the main build and Pages deployment.
 
 Use [the implementation checklist](IMPLEMENTATION_CHECKLIST.md) to resume from the first unchecked requirement. This log distinguishes prior release results from tests run on this branch.

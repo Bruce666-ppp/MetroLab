@@ -85,3 +85,23 @@ The same Chromium 158.0.8127.38, Windows machine, 1440 × 900 viewport and High 
 All drag and zoom samples reused the cached Canvas surfaces. Both versions had a long frame at the beginning of each drag. The 500-station drag had one interval over 25 ms previously and two in this release. The running samples lasted about 31 seconds, with one full-state Worker message per run. The current Worker averaged 14.21 ms of simulation per tick. The page heap after garbage collection began at 70.40 MiB and ended at 73.37 MiB. These are measurements from individual runs on this machine.
 
 For a comparison against the schema 6 bundle, use `METROLAB_PERF_LEGACY=1` and `METROLAB_PERF_SPEED=4`. The current bundle defaults to 1× for the running sample.
+
+## Core simulation upgrade
+
+The comparison uses the same Windows build 26200 machine with a Core Ultra 7 255HX, 31.43 GiB RAM, Chromium 158.0.8127.38, a 1440 × 900 viewport and High graphics. The recorded `12e6073` run and the core upgrade each used seven lines, 15 trains, one branch, one loop and 16 served stations among the map station totals. Camera samples ran with the clock paused. The 500-station fixture also ran from daylight into night for roughly 31 seconds at 1×. Comparisons describe these runs on this machine.
+
+| Scenario | Average FPS before → after | Mean frame time before → after | P95 after | Longest frame before → after |
+| --- | ---: | ---: | ---: | ---: |
+| 100 stations, drag | 49.30 → 54.52 | 20.29 → 18.34 ms | 16.8 ms | 483.4 → 283.3 ms |
+| 300 stations, drag | 49.43 → 53.00 | 20.23 → 18.87 ms | 16.8 ms | 483.3 → 366.6 ms |
+| 500 stations, drag | 48.30 → 53.50 | 20.70 → 18.69 ms | 16.8 ms | 516.6 → 300.0 ms |
+| 100 stations, zoom | 60.00 → 60.00 | 16.67 → 16.67 ms | 16.8 ms | 17.4 → 16.8 ms |
+| 300 stations, zoom | 59.99 → 60.00 | 16.67 → 16.67 ms | 16.8 ms | 17.4 → 18.6 ms |
+| 500 stations, zoom | 59.99 → 60.00 | 16.67 → 16.67 ms | 16.8 ms | 17.4 → 16.9 ms |
+| 500 stations, plan and 2.5D switches | 56.36 → 57.93 | 17.74 → 17.26 ms | 16.8 ms | 133.3 → 83.0 ms |
+| 500 stations, station edit | 60.00 → 60.00 | 16.67 → 16.67 ms | 16.8 ms | 17.2 → 16.9 ms |
+| 500 stations, running through dusk | 59.97 → 60.00 | 16.68 → 16.67 ms | 16.8 ms | 33.3 → 18.0 ms |
+
+Drag and zoom reused the Canvas surface in all three fixtures. Each drag still had an initial frame over 25 ms. In the 500-station running sample, mean Worker computation moved from 14.21 to 11.01 ms and P95 from 23.0 to 18.7 ms. It sent one full game state in 242 clock batches. Page heap after collection was 70.63 MiB before play and 73.64 MiB after play. The highest sampled heap before collection was 167.56 MiB.
+
+With `METROLAB_PERF_AUTO=1`, the same 500-station geography held 38 vehicles. Drag averaged 54.83 FPS and zoom averaged 60.00 FPS. The 46.01 seconds of active play averaged 58.65 FPS with a 17.05 ms mean, a 16.8 ms P95 and a 433.5 ms longest frame. Mean Worker computation was 10.22 ms and P95 was 19.0 ms. Page heap moved from 70.69 to 73.28 MiB after collection, with a highest interim sample of 193.62 MiB. The sustained runs measure short-session behaviour on these fixtures.

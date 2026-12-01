@@ -251,6 +251,7 @@ async function historicalOperations() {
   if (screenshots) {
     mkdirSync(screenshots, { recursive: true })
     await page.getByLabel('Map layer').selectOption('trains')
+    await page.getByRole('status').filter({ hasText: 'Game saved locally.' }).waitFor({ state: 'hidden' })
     await page.screenshot({ path: join(screenshots, 'hong-kong-dispatch.png'), animations: 'disabled' })
   }
   const advance = page.getByTestId('calendar-advance')
@@ -295,6 +296,16 @@ async function historicalOperations() {
   await drag(page, [725, 820], [765, 835])
   await exact(page, '繁中').click()
   assert.match(await page.getByTestId('game-date').innerText(), /1980年11月1日/)
+  await exact(page, 'English').click()
+  await exact(page, 'Analytics').click()
+  const timeline = page.locator('.calendar-timeline')
+  await timeline.locator('summary').click()
+  await timeline.getByText('The first MTR services open', { exact: true }).waitFor()
+  assert.match(await timeline.getByRole('link', { name: 'Source', exact: true }).first().getAttribute('href'), /^https:\/\//)
+  await exact(timeline, 'Show on map').first().click()
+  const quarter = await runAdvance(3)
+  assert.equal(quarter.minute, addCalendarMonths(advanced, 3))
+  assert.equal(quarter.operatingBook.lastAdvance.totals.expenses, quarter.lifetime.expenses - advanced.lifetime.expenses)
   await page.close()
 
   game = makeLine(newGame('sandbox', 'hong-kong'), [[303.5, 907.4], central], 'Western route')
@@ -325,7 +336,7 @@ try {
   }
   if (!suite || suite === 'history') {
     await historicalOperations()
-    console.log('1979 opening, automatic dispatch, two-line transfers, manual settings, month/year reports, reload and ten-line interchange passed.')
+    console.log('1979 opening, automatic dispatch, two-line transfers, manual settings, month/quarter/year reports, reload and ten-line interchange passed.')
   }
   assert.deepEqual(errors, [])
 } finally {

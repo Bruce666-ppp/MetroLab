@@ -17,7 +17,6 @@ import type { Direction, GameState, Line, LineActivity, Train } from './types.ts
 import { serviceOpen } from './works.ts'
 
 const targetIntervals = { morning: 12, midday: 16, evening: 12, night: 22, weekend: 15 }
-const hoursPerBand = { morning: 3, midday: 9, evening: 3, night: 3.75, weekend: 15 }
 const observedLoad = .73
 
 interface Duty {
@@ -96,6 +95,15 @@ function cycleMinutes(duty: Duty, order: StockOrder) {
 const matchingOrder = (train: Train, order: StockOrder) => train.vehicle ?
   train.vehicle.model === order.model && train.vehicle.cars === order.cars : order.model === 'm' && order.cars === 4
 
+function serviceHours(first: number, last: number) {
+  const windows = first < last ? [[first, last]] : [[0, last], [first, DAY]]
+  const overlap = (ranges: number[][]) => ranges.reduce((total, [a, b]) =>
+    total + windows.reduce((sum, [start, end]) => sum + Math.max(0, Math.min(b, end) - Math.max(a, start)), 0) / 60, 0)
+  return { morning: overlap([[420, 600]]) * 5 / 7, midday: overlap([[360, 420], [600, 1020], [1200, 1260]]) * 5 / 7,
+    evening: overlap([[1020, 1200]]) * 5 / 7, night: overlap([[0, 360], [1260, DAY]]),
+    weekend: overlap([[360, 1260]]) * 2 / 7 }
+}
+
 function candidatePlan(game: GameState, line: Line, settings: OperatingSettings, order: StockOrder, duties: Duty[], replace: boolean,
   activity: LineActivity | undefined) {
   const capacity = vehicleCapacity(order), unitPrice = vehiclePrice(game, order)
@@ -141,13 +149,15 @@ function candidatePlan(game: GameState, line: Line, settings: OperatingSettings,
       return [time, { ...band, trains, interval, capacity: interval ? Math.floor(60 * capacity / interval) : 0 }]
     })) as DutyPlan['bands'],
   }))
-  let dailyOperating = reserves * HKD.idleTrainMinute * DAY, dailyRevenue = 0, opportunityCost = 0
+  const first = settings.first ?? firstService, last = settings.last ?? lastService
+  const hoursPerBand = serviceHours(first, last)
+  let dailyOperating = fleet * HKD.idleTrainMinute * DAY, dailyRevenue = 0, opportunityCost = 0
   const model = stock[order.model]
   for (const [index, duty] of planDuties.entries()) for (const time of demandWindows) {
-    const band = duty.bands[time], hours = hoursPerBand[time] * (time === 'weekend' ? 2 / 7 : 5 / 7)
+    const band = duty.bands[time], hours = hoursPerBand[time]
     const departures = band.interval ? hours * 60 / band.interval : 0
     const dispatches = departures * (desired[index].route.circular ? 1 : 2)
-    dailyOperating += hours * 60 * band.trains * (HKD.crewMinute + model.maintenancePerCarMinute * order.cars) +
+    dailyOperating += hours * 60 * band.trains * (HKD.crewMinute + model.maintenancePerCarMinute * order.cars - HKD.idleTrainMinute) +
       dispatches * forecasts[index].km * order.cars * model.kWhPerCarKm * 2.2
     dailyRevenue += hours * Math.min(band.trips, band.capacity * (desired[index].route.circular ? 1 : 2)) * (line.fare ?? HKD.fare)
     opportunityCost += hours * (band.interval ? band.trips * (band.interval * 1.8) + Math.max(0, band.demand - band.capacity * observedLoad) * 70 :
@@ -155,8 +165,8 @@ function candidatePlan(game: GameState, line: Line, settings: OperatingSettings,
   }
   const purchase = unitPrice * Math.max(0, fleet - existing)
   const price = priceScale(game)
-  const plan: OperatingPlan = { ...order, duties: planDuties, fleet, reserves, required, purchase, first: settings.first ?? firstService,
-    last: settings.last ?? lastService, dailyOperating: Math.round(dailyOperating * price), dailyRevenue: Math.round(dailyRevenue),
+  const plan: OperatingPlan = { ...order, duties: planDuties, fleet, reserves, required, purchase, first, last,
+    dailyOperating: Math.round(dailyOperating * price), dailyRevenue: Math.round(dailyRevenue),
     constrained: fleet < required || planDuties.some(({ bands }) => demandWindows.some((time) =>
       bands[time].interval === null || bands[time].interval! > bands[time].target + .25)) }
   const score = (unitPrice / (model.lifeYears * 365) * fleet + plan.dailyOperating) / price + opportunityCost - plan.dailyRevenue / price * .35
@@ -281,13 +291,19 @@ export function replanEditedLines(before: GameState, game: GameState, opened?: s
   let paid = 0
   for (const line of game.lines) {
     if (!changed.includes(line) && !lineStationIds(line).some((id) => stations.has(id)) && !railsOf(line).some((id) => rails.has(id))) continue
-    if (line.operations?.mode === 'manual') {
-      if (!line.operations.plan) continue
-      const plan = previewFleet({ ...game, mode: 'career', funds: 0 }, line, line.operations.settings)
+    const operations = line.operations
+    if (!operations) continue
+    if (line.stops.length < 2) {
+      line.operations = { mode: operations.mode, settings: operations.settings }
+      continue
+    }
+    if (operations.mode === 'manual' || line.suspended) {
+      if (!operations.plan) continue
+      const plan = previewFleet({ ...game, mode: 'career', funds: 0 }, line.suspended ? { ...line, suspended: false } : line, operations.settings)
       if (plan) {
-        commissionFleet(game, line, plan)
-        line.operations = { ...line.operations, plan }
-      } else line.operations = { ...line.operations, plan: { ...line.operations.plan, duties: [], constrained: true } }
+        if (!line.suspended) commissionFleet(game, line, plan)
+        line.operations = { ...operations, plan }
+      } else line.operations = { ...operations, plan: { ...operations.plan, duties: [], constrained: true } }
     } else paid += reviewFleet(game, line, true)
   }
   return paid

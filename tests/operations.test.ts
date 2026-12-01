@@ -4,7 +4,7 @@ import { applyAction } from '../src/engine/actions.ts'
 import type { Action } from '../src/engine/actions.ts'
 import { gameMetrics, lineDetails, networkReach } from '../src/engine/analytics.ts'
 import { DAY } from '../src/engine/calendar.ts'
-import { compatibleOrders } from '../src/engine/fleetPlanning.ts'
+import { compatibleOrders, previewFleet } from '../src/engine/fleetPlanning.ts'
 import { quoteLine } from '../src/engine/planning.ts'
 import { operatingReport, previousOperatingReport } from '../src/engine/reports.ts'
 import { makeRoutingNetwork, routesFrom } from '../src/engine/routing.ts'
@@ -90,6 +90,7 @@ test('manual plans and fares survive review and can return to automatic operatio
   assert.equal(plan?.plan?.cars, 6)
   assert.equal(plan?.plan?.fleet, 3)
   assert.equal(plan?.plan?.reserves, 1)
+  assert.equal(plan?.settings.headways?.evening, plan?.plan?.duties[0].bands.evening.target)
   const after = advanceGame({ ...game, minute: 32 * DAY - .25 }, .25)
   assert.deepEqual(after.lines[0].operations, plan)
   assert.equal(after.lines[0].fare, 5)
@@ -226,4 +227,42 @@ test('report comparisons roll over calendar periods and persist both accounts', 
   const slot = storage()
   saveGame(slot, worked)
   assert.deepEqual(loadGame(slot)?.game.operatingBook, worked.operatingBook)
+})
+
+test('planned service hours change the operating estimate and corrupt operations cannot load', () => {
+  const game = act(opening(), build)
+  const line = game.lines[0]
+  const longDay = previewFleet(game, line, { first: 345, last: 30 })!
+  const shortDay = previewFleet(game, line, { first: 420, last: 600 })!
+  assert.ok(longDay.dailyOperating > shortDay.dailyOperating)
+  assert.ok(longDay.dailyRevenue > shortDay.dailyRevenue)
+  const invalid = structuredClone(game)
+  invalid.lines[0].operations!.plan!.duties[0].bands.morning.trains = 90
+  const slot = storage()
+  saveGame(slot, invalid)
+  assert.equal(loadGame(slot), undefined)
+})
+
+test('a harbour service attracts trips from alternate modes and a lower-cost parallel service changes the selected line', () => {
+  const start = opening()
+  const crossing: LineDesign = { ...lineDesign, proposed: { a: { x: 642.7, y: 913.5 }, b: { x: 798.4, y: 722.9 } } }
+  let game = act(start, { type: 'saveLine', design: crossing })
+  const first = game.lines[0], [from, to] = first.stops
+  const elapsed = 175
+  const empty = advanceGame(start, elapsed), single = advanceGame(game, elapsed)
+  assert.ok(single.today.arrived > 0)
+  assert.ok(single.hongKong!.alternatives.ferry < empty.hongKong!.alternatives.ferry)
+  assert.ok(single.hongKong!.alternatives.bus < empty.hongKong!.alternatives.bus)
+  game = act(game, { type: 'saveLine', design: { ...crossing, stops: first.stops, proposed: {} } })
+  const second = game.lines[1]
+  game = act(game, { type: 'fare', id: second.id, fare: 0 })
+  const route = routesFrom(makeRoutingNetwork(game), [{ stationId: from, minutes: 0 }])([{ stationId: to, minutes: 0 }])!
+  assert.equal(route.legs[0].lineId, second.id)
+  const split = advanceGame(game, elapsed)
+  assert.ok(split.hongKong!.lineActivity[second.id].boarded > 0)
+  assert.ok(split.hongKong!.lineActivity[first.id].boarded < single.hongKong!.lineActivity[first.id].boarded)
+  const removed = act(act(game, { type: 'removeLine', id: first.id }), { type: 'removeLine', id: second.id })
+  const after = advanceGame(removed, elapsed)
+  assert.equal(after.today.arrived, 0)
+  assert.equal(after.hongKong!.alternatives.ferry, empty.hongKong!.alternatives.ferry)
 })

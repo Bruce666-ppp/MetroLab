@@ -2,6 +2,7 @@ import { getCity } from './city.ts'
 import { allTrack, headAnchor, openEndOf, tailAnchor } from './alignment.ts'
 import { buyRollingStock, canAfford, HKD, initialFare, interchangePrice, measurePieces, salvage, spendCapital, trainPrice, trainRefund, upgradePrice } from './economy.ts'
 import { commissionFleet, compatibleOrders, newFleetTrain, previewFleet, replanEditedLines, reviewFleet } from './fleetPlanning.ts'
+import { demandWindows } from './hongKongDemand.ts'
 import { clamp } from './geometry.ts'
 import { pairsOf, stationPreview, stationSiteError } from './network.ts'
 import { demolitionCost, quoteConnection, quoteThrough, splitService } from './networkEditing.ts'
@@ -604,8 +605,9 @@ export function applyAction(current: GameState, action: Action): Result {
       if (!plan) return { error: 'invalidOperations' }
       if (!plan.fleet || action.settings.fleet !== undefined && plan.fleet < action.settings.fleet) return { error: 'funds' }
       const paid = commissionFleet(game, line, plan, replace)
-      const settings = action.mode === 'manual' ? { model: plan.model, cars: plan.cars, fleet: plan.fleet, reserve: plan.reserves,
-        first: plan.first, last: plan.last, ...action.settings } : action.settings
+      const settings = action.mode === 'manual' ? { ...action.settings, model: plan.model, cars: plan.cars, fleet: plan.fleet, reserve: plan.reserves,
+        first: plan.first, last: plan.last, headways: Object.fromEntries(demandWindows.map((period) =>
+          [period, action.settings.headways?.[period] ?? plan.duties[0].bands[period].target])) } : action.settings
       line.operations = { mode: action.mode, settings, plan: { ...plan, purchase: 0 },
         ...(action.mode === 'auto' ? { reviewAt: game.minute + reviewDays * DAY } : {}) }
       const result = finish(line.id)
@@ -632,7 +634,8 @@ export function applyAction(current: GameState, action: Action): Result {
         if (!action.running) reviseService(new Set([line.id]))
         else {
           line.releaseAt = game.minute
-          reviewFleet(game, line, true)
+          if (line.operations?.mode === 'manual') replanEditedLines(current, game, line.id)
+          else reviewFleet(game, line, true)
         }
       }
       return finish(line.id)
@@ -653,6 +656,10 @@ export function applyAction(current: GameState, action: Action): Result {
         salvage(game, trainRefund(game, train))
       } else {
         train.active = action.active
+        if (action.active && train.reserve) {
+          train.reserve = false
+          train.parked = true
+        }
       }
       const fleet = game.trains.filter((entry) => entry.lineId === train.lineId && entry.active)
       const sameService = (entry: { routeId?: string; direction: Direction }) =>

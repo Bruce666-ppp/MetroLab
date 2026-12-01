@@ -1,5 +1,6 @@
 import { addCalendarMonths, calendarDayType, DAY } from './calendar.ts'
 import { historicalProfile } from './hkHistory.ts'
+import { demandWindows } from './hongKongDemand.ts'
 import { combineReports, dayReport, emptyReport, rememberDay, reportDifference, totalsBetween } from './reports.ts'
 import { advanceGame } from './simulation.ts'
 import type { GameState, OperatingReport, PassengerGroup, Totals } from './types.ts'
@@ -32,7 +33,11 @@ function applySample(game: GameState, sample: Sample) {
         .map(([service, time]) => [service, time + shift])) } : {}),
     })),
   }
-  const delta = { ...sample.delta, construction: 0, fleetCapital: 0, salvage: 0, rewards: 0 }
+  for (const activity of Object.values(next.hongKong?.lineActivity ?? {})) if (activity.terminalTimes) {
+    activity.terminalTimes = Object.fromEntries(Object.entries(activity.terminalTimes).map(([key, time]) => [key, time + shift]))
+  }
+  const delta = { ...sample.delta, construction: 0, stationCapital: 0, trackCapital: 0, demolitionCapital: 0,
+    fleetCapital: 0, salvage: 0, rewards: 0 }
   // Reconcile the carried cohorts when adjacent days have different demand profiles.
   const unmet = Math.max(0, delta.demand + waitingAndOnboard(game) - waitingAndOnboard(next) - delta.arrived)
   const correction = unmet - delta.unmet
@@ -60,10 +65,14 @@ function sampleKey(game: GameState) {
   if (historicalProfile(tomorrow).key !== profile || workSignature(tomorrow) !== works) return
   if (game.lines.some(({ operations }) => operations?.mode === 'auto' && operations.reviewAt !== undefined &&
     operations.reviewAt <= tomorrow.minute) || game.trains.some((train) => train.retiring || train.reassign)) return
-  const fleet = game.trains.map((train) => [train.id, train.routeId, train.loopDirection, train.active, train.reserve, train.vehicle?.model]).join('|')
-  const plans = game.lines.map(({ operations }) => operations?.reviewAt ?? '').join('|')
+  const fleet = game.trains.map((train) => [train.id, train.routeId, train.loopDirection, train.active, train.reserve, train.capacity, train.speed]).join('|')
+  const plans = game.lines.map(({ operations }) => {
+    const plan = operations?.plan
+    return plan ? [plan.first, plan.last, ...plan.duties.map((duty) =>
+      [duty.key, ...demandWindows.map((period) => [duty.bands[period].trains, duty.bands[period].interval])])] : []
+  })
   return profile + ':' + calendarDayType(game, true) + ':' + calendarDayType({ ...game, minute: game.minute - DAY }, true) +
-    ':' + works + ':' + plans + ':' + fleet
+    ':' + works + ':' + JSON.stringify(plans) + ':' + fleet
 }
 
 /** Samples exact operating days by historical profile and day type, then replays
