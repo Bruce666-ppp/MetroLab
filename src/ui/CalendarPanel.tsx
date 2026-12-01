@@ -3,10 +3,11 @@ import { useTranslation } from 'react-i18next'
 import { DAY } from '../engine/calendar.ts'
 import type { CalendarProgress } from '../engine/calendarAdvance.ts'
 import { historicEvents } from '../engine/hkHistory.ts'
+import { hongKong } from '../engine/hongKong.ts'
 import { operatingReport, reportPeriods } from '../engine/reports.ts'
 import { trackLength } from '../engine/track.ts'
 import { alternateModes } from '../engine/types.ts'
-import type { GameState, OperatingReport, ReportPeriod } from '../engine/types.ts'
+import type { GameState, OperatingReport, Point, ReportPeriod } from '../engine/types.ts'
 import { Dialog } from './Dialogs.tsx'
 import { dateLabel, gameMoney, lineLabel, number, percent, stationLabel } from './format.ts'
 
@@ -84,10 +85,10 @@ export function AdvanceReportDialog({ game, report, close }: { game: GameState; 
   return <Dialog title={t('calendar.reportTitle')} close={close}><ReportRows game={game} report={report}/></Dialog>
 }
 
-export function CalendarReports({ game, openLast }: { game: GameState; openLast: () => void }) {
-  const { t } = useTranslation()
+export function CalendarReports({ game, openLast, focus }: { game: GameState; openLast: () => void; focus: (point: Point) => void }) {
+  const { t, i18n } = useTranslation()
   const [period, setPeriod] = useState<ReportPeriod>('day')
-  const events = game.hongKong ? historicEvents(game).slice(-4).reverse() : []
+  const events = game.hongKong ? historicEvents(game).reverse() : []
   return <section className="detail-section">
     <div className="section-heading"><h3>{t('calendar.reportTitle')}</h3></div>
     <label className="select-field">{t('calendar.period')}<select value={period} onChange={(event) =>
@@ -96,11 +97,21 @@ export function CalendarReports({ game, openLast }: { game: GameState; openLast:
     </select></label>
     <ReportRows game={game} report={operatingReport(game, period)}/>
     {game.operatingBook?.lastAdvance && <button type="button" className="action-button" onClick={openLast}>{t('calendar.lastReport')}</button>}
-    {events.length > 0 && <details className="section-methods">
+    {events.length > 0 && <details className="section-methods calendar-timeline">
       <summary>{t('calendar.timeline')}</summary>
-      <ul className="calendar-events">{events.map((event) => <li key={event.id}>
-        <time dateTime={event.date}>{event.date.slice(0, 'yearOnly' in event ? 4 : 'monthOnly' in event ? 7 : 10)}</time> {t('calendar.events.' + event.id)}
-      </li>)}</ul>
+      <ul>{events.map((event) => {
+        const zone = hongKong.zones.find((entry) => entry.id === event.zone)
+        const name = zone?.names[i18n.resolvedLanguage === 'zh-HK' ? 'zh' : 'en'] ?? t('calendar.eventTerritory')
+        return <li key={event.id}>
+          <time dateTime={event.date}>{event.date.slice(0, event.yearOnly ? 4 : event.monthOnly ? 7 : 10)}</time> · {name}
+          <strong>{t('calendar.events.' + event.id)}</strong>
+          <p>{t('calendar.eventEffects.' + event.id)}</p>
+          <div className="detail-actions">
+            <a href={event.source} target="_blank" rel="noreferrer">{t('calendar.eventSource')}</a>
+            {zone && <button type="button" className="quiet-button" onClick={() => focus(zone.center)}>{t('calendar.eventLocation')}</button>}
+          </div>
+        </li>
+      })}</ul>
       <p className="small-hint">{t('calendar.modernMap')}</p>
     </details>}
   </section>

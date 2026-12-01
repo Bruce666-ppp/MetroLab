@@ -719,7 +719,10 @@ kbd { font-family: var(--mono); font-size: .76rem; border-radius: 4px; border: 1
 .report-rows { margin: 9px 0; }
 .report-rows div { display: flex; align-items: start; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .report-rows dd { text-align: right; margin: 0; font-weight: 650; }
-.calendar-timeline ul { padding-left: 17px; font-size: .8rem; line-height: 1.5; }
+.calendar-timeline ul { list-style: none; padding-left: 0; font-size: .8rem; line-height: 1.5; }
+.calendar-timeline li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.calendar-timeline strong { display: block; }
+.calendar-timeline p { margin-block: 4px; }
 .calendar-timeline time { color: var(--green-dark); font-weight: 650; }
 
 @media (max-width: 1060px) {

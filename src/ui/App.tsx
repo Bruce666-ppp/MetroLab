@@ -998,7 +998,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
         </div>}
         <div className="inspector-body">
           {tab === 'analytics' && showTabs ? <><AnalyticsPanel game={game} metrics={metrics}/>
-              <CalendarReports game={game} openLast={() => showReport(true)}/></>
+              <CalendarReports game={game} openLast={() => showReport(true)} focus={(point) => setFocusPoint({ ...point })}/></>
             : tool === 'connect' ? <ThroughPanel game={game} value={connection} keep={keepLine} change={changeConnection}
               setKeep={setKeepLine} quote={through} physical={physical} submit={submitConnection}/>
             : tool === 'demolish' ? <DemolitionPanel game={game} target={editTarget} draft={draft} run={prepareDemolition}

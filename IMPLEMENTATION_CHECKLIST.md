@@ -10,8 +10,8 @@ An item is complete after implementation and its stated validation. The working 
 
 ## 2. City history (§4–7, §34)
 
-- [ ] Document official population and employment anchors, the modern map extent, and the historical estimates.
-- [ ] Add verified geographically scoped development and disruption events that change simulation inputs.
+- [x] Document official population and employment anchors, the modern map extent, and the historical estimates.
+- [x] Add verified geographically scoped development and disruption events that change simulation inputs.
 - [ ] Show historical dates, effects, affected areas and sources, with a map location where applicable.
 - [ ] Verify development ramps, airport relocation, historical mode availability and no duplication of the player's railway.
 

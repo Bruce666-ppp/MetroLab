@@ -1,6 +1,6 @@
 import { calendarDate, calendarYear, dateKey } from './calendar.ts'
 import { hongKong } from './hongKong.ts'
-import { census, councils, cpiB, events, external2021, industryShare, priceAnchors } from './hkHistoryData.ts'
+import { ageShares, census, councils, cpiB, events, external2021, industryShare, priceAnchors, territorialPopulation } from './hkHistoryData.ts'
 import type { GameState } from './types.ts'
 
 type Clock = Pick<GameState, 'minute' | 'calendarStart'>
@@ -26,13 +26,14 @@ export const priceScale = (clock?: Clock) => clock ? series(costIndex, calendarY
 
 const modernPopulation = new Array<number>(councils.length).fill(0)
 const modernJobs = new Array<number>(councils.length).fill(0)
-const zoneDistrict = new Map<string, number>()
 const zoneIndexes = new Map(hongKong.zones.map((zone, index) => [zone.id, index]))
+const districtWeight = hongKong.zones.map(() => new Array<number>(9).fill(0))
 for (const cell of hongKong.cells) {
   modernPopulation[cell.council] += cell.residents
   modernJobs[cell.council] += cell.jobs
-  zoneDistrict.set(hongKong.zones[cell.zone].id, cell.council)
+  districtWeight[cell.zone][cell.council] += cell.residents + cell.jobs + 1
 }
+const zoneDistrict = districtWeight.map((weights) => weights.indexOf(Math.max(...weights)))
 external2021.forEach((value, index) => { modernPopulation[9 + index] = value })
 // Fixed place-of-work anchors can be compared only at district scale. Early
 // distributions are constrained by the territory-wide employment transition.
@@ -48,6 +49,8 @@ export const gateways = [
   { id: 'tseungKwanO', proxy: '297', council: 12, extraMinutes: 19, group: 'east' },
   { id: 'tinShuiWai', proxy: '260', council: 13, extraMinutes: 39, group: 'west' },
   { id: 'airport', proxy: '251S', council: -1, extraMinutes: 30, group: 'west' },
+  { id: 'disney', proxy: '251S', council: -1, extraMinutes: 36, group: 'west' },
+  { id: 'boundary', proxy: '251S', council: -1, extraMinutes: 25, group: 'west' },
 ] as const
 
 export interface HistoricalActivity {
@@ -55,9 +58,14 @@ export interface HistoricalActivity {
 }
 export interface HistoricalProfile {
   key: string; year: number; stage: DevelopmentStage; airportWest: boolean; electrified: boolean
-  zones: HistoricalActivity[]; gateway: HistoricalActivity[]; population: number; prices: number
+  zones: HistoricalActivity[]; gateway: HistoricalActivity[]; population: number; territory: number; prices: number
+  age: { child: number; workingAge: number; senior: number }
+  eastRoad: boolean; westRoad: boolean; expressBoundary: boolean; activeTravel: number; labour: number
 }
 const profiles = new Map<string, HistoricalProfile>()
+const children: Row[] = ageShares.map(([year, child]) => [year, child])
+const seniors: Row[] = ageShares.map(([year, , senior]) => [year, senior])
+const territory2021 = series(territorialPopulation, modernYear)
 
 export function historicEvents(clock: Clock) {
   const date = dateKey(calendarDate(clock))
@@ -69,20 +77,29 @@ const development = (year: number, open: number, ramp: number) => Math.max(0, Ma
 export function historicalProfile(clock: Clock): HistoricalProfile {
   const date = calendarDate(clock)
   const year = date.getUTCFullYear(), label = dateKey(date)
+  const inSars = label >= '2003-03-01' && label < '2003-07-01'
+  const borderClosed = label >= '2020-02-04' && label < '2023-02-06'
   const airportWest = label >= '1998-07-06'
   const electrified = label >= '1983-07-15'
-  const key = year + ':' + Number(airportWest) + ':' + Number(electrified)
+  const eventsSeen = events.reduce((count, event) => count + Number(event.date <= label), 0)
+  const key = year + ':' + eventsSeen + ':' + Number(inSars)
   const cached = profiles.get(key)
   if (cached) return cached
+  const territory = series(territorialPopulation, year)
+  const child = series(children, year), senior = series(seniors, year)
   const industry = series(industryShare, year)
-  const populations = censusByCouncil.map((row) => series(row, year, true))
+  const populationTrend = year > modernYear ? territory / territory2021 : 1
+  const populations = censusByCouncil.map((row) => series(row, year, true) * populationTrend)
+  const labour = year === 2009 ? .973 : 1
   const jobs = modernJobs.map((value, i) => i < 9 ? series([[1981, value * job1981Share[i]], [2011, job2011[i]], [2021, value]], year) : 0)
   const residential = new Array<number>(9).fill(0), employment = new Array<number>(9).fill(0)
-  const weights = hongKong.zones.map((zone) => {
-    const council = zoneDistrict.get(zone.id) ?? 0
-    const developed = zone.id === '251S' ? .03 + .97 * development(year, 1997, 22) :
+  const weights = hongKong.zones.map((zone, index) => {
+    const council = zoneDistrict[index]
+    const developed = zone.id === '251S' ? .03 + .12 * Number(label >= '2003-06-30') + .85 * development(year, 1997, 22) :
       zone.id === '217' ? .18 + .82 * development(year, 1990, 20) :
-      zone.id === '286' ? .03 + .97 * development(year, 2012, 9) : 1
+      zone.id === '134S' ? .9 + .1 * Number(label >= '1997-07-31') :
+      zone.id === '121S' ? .9 + .1 * Number(label >= '1998-06-30') :
+      zone.id === '286' ? .03 + .06 * Number(label >= '2013-06-01') + .91 * development(year, 2012, 9) : 1
     const industryBias = council === 5 || council === 6 ? 1 + (industry - .055) * .85 :
       council === 2 || council === 1 ? 1 - (industry - .055) * .42 : 1
     const homes = zone.residents * developed
@@ -95,21 +112,34 @@ export function historicalProfile(clock: Clock): HistoricalProfile {
   const zones = hongKong.zones.map((zone, index): HistoricalActivity => {
     const { council, homes, work, developed } = weights[index]
     const residents = homes * populations[council] / (residential[council] || 1)
-    const localJobs = work * jobs[council] / (employment[council] || 1)
+    const localJobs = work * jobs[council] * labour / (employment[council] || 1)
     return { residents, jobs: localJobs, students: zone.students * (.5 + .5 * (residents / Math.max(1, zone.residents))) * developed,
       shops: zone.shops * developed, health: zone.health * developed, leisure: zone.leisure * developed,
-      visitors: zone.leisure * developed + (zone.id === '286' && !airportWest ? 26000 : 0) }
+      visitors: zone.leisure * developed + (zone.id === '286' ? !airportWest ? 26000 : label >= '2013-06-01' ? 2800 : 0 : 0) }
   })
+  const expressBoundary = label >= '2018-09-23'
+  const disney = label >= '2005-09-12' ? 1 : 0
+  const boundary = borderClosed ? .035 : expressBoundary ? 1 : .44
   const gateway = gateways.map(({ id, council }): HistoricalActivity => {
-    const residents = id === 'airport' ? 0 : populations[council] * (id === 'tseungKwanO' ? .88 * development(year, 1988, 21) :
+    if (id === 'airport') return { residents: 0, jobs: airportWest ? 16000 : 0,
+      students: 0, shops: 0, health: 0, leisure: 0, visitors: airportWest ? 36000 : 0 }
+    if (id === 'disney') return { residents: 0, jobs: 4500 * disney,
+      students: 0, shops: 2400 * disney, health: 0, leisure: 13000 * disney, visitors: 13000 * disney }
+    if (id === 'boundary') return { residents: 33000 * boundary, jobs: 16000 * boundary,
+      students: 3800 * boundary, shops: 12000 * boundary, health: 0, leisure: 9000 * boundary, visitors: 58000 * boundary }
+    const residents = populations[council] * (id === 'tseungKwanO' ? .88 * development(year, 1988, 21) :
       id === 'tinShuiWai' ? .46 * development(year, 1992, 15) : 1)
-    return { residents, jobs: id === 'airport' ? (airportWest ? 16000 : 0) : residents * .22,
-      students: residents * .13, shops: residents * .2, health: residents * .05, leisure: residents * .12,
-      visitors: id === 'airport' ? (airportWest ? 36000 : 0) : residents * .08 }
+    const hospital = id === 'shaTin' && label >= '1984-04-30'
+    const university = id === 'tseungKwanO' && label >= '1991-10-10'
+    return { residents, jobs: residents * .22 * labour + (hospital ? 2600 : 0) + (university ? 1700 : 0),
+      students: residents * .13 + (university ? 6200 : 0), shops: residents * .2,
+      health: residents * .05 + (hospital ? 3900 : 0), leisure: residents * .12, visitors: residents * .08 }
   })
   const stage = year < 1988 ? 'founding' : !airportWest ? 'newTowns' : year < 2013 ? 'airportEra' : 'regional'
   const profile: HistoricalProfile = { key, year, stage, airportWest, electrified, zones, gateway,
-    population: populations.slice(0, 9).reduce((sum, residents) => sum + residents, 0), prices: priceScale(clock) }
+    population: populations.slice(0, 9).reduce((sum, residents) => sum + residents, 0), territory, prices: priceScale(clock),
+    age: { child, senior, workingAge: 1 - child - senior }, labour, activeTravel: inSars ? .9 : 1,
+    eastRoad: label >= '1989-09-21', westRoad: label >= '1997-04-30', expressBoundary }
   if (profiles.size >= 8) profiles.delete(profiles.keys().next().value!)
   profiles.set(key, profile)
   return profile
