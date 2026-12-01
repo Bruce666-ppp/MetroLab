@@ -724,6 +724,13 @@ kbd { font-family: var(--mono); font-size: .76rem; border-radius: 4px; border: 1
 .calendar-timeline strong { display: block; }
 .calendar-timeline p { margin-block: 4px; }
 .calendar-timeline time { color: var(--green-dark); font-weight: 650; }
+.operations-manager { margin: 12px 0; }
+.operation-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 8px; }
+.operation-inputs input, .operation-inputs select { min-width: 0; }
+.operations-form fieldset, .operation-preview { border: 1px solid var(--line); border-radius: 6px; margin: 10px 0; padding: 8px; min-width: 0; }
+.operations-form legend { font-weight: 650; }
+.operation-duty { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.operation-duty strong, .operation-duty small { display: block; }
 
 @media (max-width: 1060px) {
   .history-stage { display: none; }

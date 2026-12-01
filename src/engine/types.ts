@@ -70,6 +70,7 @@ export interface Line {
   branches?: LineBranch[]
   routeReleases?: Record<string, number>
   works?: ConstructionWorks
+  operations?: import('./servicePlan.ts').LineOperations
   splitFrom?: { name: string; automaticName?: boolean; number: number; ordinal?: number; stops?: [string, string] }
 }
 
@@ -157,6 +158,11 @@ export interface Train {
   remaining: number
   duration: number
   loads: PassengerGroup[]
+  vehicle?: import('./rollingStock.ts').Vehicle
+  reserve?: boolean
+  parked?: boolean
+  retiring?: boolean
+  reassign?: { routeId?: string; direction: Direction }
 }
 
 export interface Totals {
@@ -171,6 +177,7 @@ export interface Totals {
   rewards: number
   expenses: number
   construction: number
+  fleetCapital: number
   salvage: number
 }
 
@@ -265,6 +272,7 @@ export interface LineDesign {
   stops: string[]
   circular: boolean
   scheduled?: boolean
+  initialOperations?: 'manual'
   controls?: Record<string, Point[]>
   tangents?: Record<string, { start: Point; end: Point }>
   proposed?: Record<string, Point>

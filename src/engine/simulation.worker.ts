@@ -16,8 +16,9 @@ self.addEventListener('message', (event: MessageEvent<SimulationRequest>) => {
   const { game: incoming, minutes } = request
   if (incoming) game = incoming
   if (!game) return
+  const before = game
   const start = performance.now()
   game = advanceGame(game, minutes)
-  send({ kind: 'advanced', runtime: clockSnapshot(game), simulationMs: performance.now() - start })
+  send({ kind: 'advanced', runtime: clockSnapshot(game, before), simulationMs: performance.now() - start })
 })
 send('ready')

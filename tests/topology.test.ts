@@ -25,7 +25,7 @@ const oppositeEnd = [830, 937]
 
 function plan(points: number[][], circular = false): LineDesign {
   const stops = points.map((_, index) => 'draft-' + index)
-  return { name: 'Network test', color: '#2864d4', stops, circular,
+  return { name: 'Network test', color: '#2864d4', stops, circular, initialOperations: 'manual',
     proposed: Object.fromEntries(stops.map((id, index) => [id, point(points[index])])) }
 }
 

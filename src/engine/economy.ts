@@ -3,9 +3,10 @@ import { densityAt, elevationAt, HONG_KONG, surfaceAt } from './hongKong.ts'
 import { HKD } from './hongKongConfig.ts'
 import { priceScale } from './hkHistory.ts'
 import { railUsers } from './rails.ts'
+import { vehicleResale } from './rollingStock.ts'
 import { lineStationIds, routeFor } from './services.ts'
 import { allTrack, pieceLength, pointOnPiece } from './track.ts'
-import type { City, GameState, Point, Station, Totals, TrackMethod, TrackPiece, TrackSection } from './types.ts'
+import type { City, GameState, Point, Station, Totals, TrackMethod, TrackPiece, TrackSection, Train } from './types.ts'
 import { serviceOpen } from './works.ts'
 
 export const INITIAL_BUDGET = 20_000_000
@@ -18,13 +19,14 @@ export { HKD, trackMethods } from './hongKongConfig.ts'
 type PriceDate = Pick<GameState, 'minute' | 'calendarStart'>
 const nominal = (amount: number, clock?: PriceDate) => Math.round(amount * priceScale(clock))
 export const trainPrice = (game: GameState) => game.cityId === HONG_KONG ? nominal(HKD.train, game) : TRAIN_PRICE
-export const trainRefund = (game: GameState) => game.cityId === HONG_KONG ? nominal(HKD.resale, game) : TRAIN_REFUND
+export const trainRefund = (game: GameState, train?: Train) => game.cityId !== HONG_KONG ? TRAIN_REFUND :
+  train ? vehicleResale(game, train, nominal(HKD.resale, game)) : nominal(HKD.resale, game)
 export const interchangePrice = (game: GameState) => game.cityId === HONG_KONG ? nominal(HKD.interchange, game) : INTERCHANGE_PRICE
 export const initialFare = (game: GameState) => Math.max(1, nominal(HKD.fare, game))
 
 export const blankTotals = (): Totals => ({
   demand: 0, unmet: 0, arrived: 0, transfers: 0, travelMinutes: 0, satisfactionPoints: 0,
-  fares: 0, subsidy: 0, rewards: 0, expenses: 0, construction: 0, salvage: 0,
+  fares: 0, subsidy: 0, rewards: 0, expenses: 0, construction: 0, fleetCapital: 0, salvage: 0,
 })
 
 export function post(game: GameState, category: keyof Totals, amount: number) {
@@ -37,6 +39,11 @@ export const canAfford = (game: GameState, amount: number) => amount <= 0 || gam
 export function spendCapital(game: GameState, amount: number) {
   game.funds -= amount
   post(game, 'construction', amount)
+}
+
+export function buyRollingStock(game: GameState, amount: number) {
+  spendCapital(game, amount)
+  post(game, 'fleetCapital', amount)
 }
 
 export function salvage(game: GameState, amount: number) {

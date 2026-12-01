@@ -42,7 +42,7 @@ import { DemolitionPanel, ThroughPanel } from './WorkspacePanel.tsx'
 type StorageIO = Parameters<typeof loadGame>[0]
 type Confirmation = { title: string; body: string; action: () => void; destructive?: boolean; confirmLabel?: string;
   alternative?: { label: string; action: () => void } }
-type Notice = { key: string; error?: boolean; milestone?: string }
+type Notice = { key: string; error?: boolean; milestone?: string; procurement?: number }
 type Insertion = { point: MapTarget['point']; available: string[]; chosen: string[] }
 const emptyConnection: ConnectionSelection = { first: '', second: '', from: '', to: '' }
 
@@ -328,7 +328,8 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     setUndoSize(pausedUndo.current.length)
     setRedoSize(0)
     replaceGame(result.game)
-    if (message) setNotice({ key: message })
+    if (result.procurement) setNotice({ key: 'operations.commissioned', procurement: result.procurement })
+    else if (message) setNotice({ key: message })
     return result
   }
 
@@ -987,7 +988,8 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
         </div>}
         {notice && <div className={'game-toast' + (notice.error ? ' error' : '')} role="status">
           {notice.error ? <TriangleAlert size={17}/> : <Check size={17}/>}
-          <span>{notice.milestone ? t(notice.key, { name: t('milestone.' + notice.milestone) }) : t(notice.key)}</span>
+          <span>{notice.milestone ? t(notice.key, { name: t('milestone.' + notice.milestone) }) :
+            notice.procurement ? t(notice.key, { cost: gameMoney(game, notice.procurement, locale, false) }) : t(notice.key)}</span>
           <button type="button" onClick={() => setNotice(undefined)} title={t('common.close')} aria-label={t('common.close')}><X size={15}/></button>
         </div>}
       </section>

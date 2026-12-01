@@ -47,7 +47,7 @@ function plan(a: Point, b: Point, method: TrackMethod = 'underground'): LineDesi
 }
 
 function railway(a: Point, b: Point, trains = 2) {
-  let game = act(fresh(), { type: 'saveLine', design: plan(a, b) })
+  let game = act(fresh(), { type: 'saveLine', design: { ...plan(a, b), initialOperations: 'manual' } })
   for (let i = 0; i < trains; i++) game = act(game, { type: 'buyTrain', id: game.lines[0].id })
   return game
 }
@@ -135,11 +135,11 @@ test('actual arc radii use a strict 400 m restriction, with enough precision bel
 
 test('independent track, shared track and express stopping patterns keep separate services and one physical asset per reused segment', () => {
   const seed = newGame('sandbox', HONG_KONG)
-  const original = act(seed, { type: 'saveLine', design: { ...plan(central, admiralty), stops: ['a', 'b', 'c'],
+  const original = act(seed, { type: 'saveLine', design: { ...plan(central, admiralty), initialOperations: 'manual', stops: ['a', 'b', 'c'],
     proposed: { a: central, b: admiralty, c: wanChai } } })
   const source = original.lines[0]
   const [a, b, c] = source.stops
-  const service = { stops: [a, b], name: 'Connector', color: '#07865e', circular: false }
+  const service: LineDesign = { stops: [a, b], name: 'Connector', color: '#07865e', circular: false, initialOperations: 'manual' }
   let game = act(original, { type: 'saveLine', design: service })
   const line = game.lines[1].id
   assert.notEqual(game.lines[1].track[0].rails![0].id, source.track[0].rails![0].id)

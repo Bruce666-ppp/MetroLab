@@ -29,7 +29,7 @@ function applySample(game: GameState, sample: Sample) {
         .map(([service, time]) => [service, time + shift])) } : {}),
     })),
   }
-  const delta = { ...sample.delta, construction: 0, salvage: 0, rewards: 0 }
+  const delta = { ...sample.delta, construction: 0, fleetCapital: 0, salvage: 0, rewards: 0 }
   // Reconcile the carried cohorts when adjacent days have different demand profiles.
   const unmet = Math.max(0, delta.demand + waitingAndOnboard(game) - waitingAndOnboard(next) - delta.arrived)
   const correction = unmet - delta.unmet
@@ -55,7 +55,11 @@ function sampleKey(game: GameState) {
   const profile = historicalProfile(game).key
   const works = workSignature(game)
   if (historicalProfile(tomorrow).key !== profile || workSignature(tomorrow) !== works) return
-  return profile + ':' + calendarDayType(game, true) + ':' + works
+  if (game.lines.some(({ operations }) => operations?.mode === 'auto' && operations.reviewAt !== undefined &&
+    operations.reviewAt <= tomorrow.minute) || game.trains.some((train) => train.retiring || train.reassign)) return
+  const fleet = game.trains.map((train) => [train.id, train.routeId, train.loopDirection, train.active, train.reserve, train.vehicle?.model]).join('|')
+  const plans = game.lines.map(({ operations }) => operations?.reviewAt ?? '').join('|')
+  return profile + ':' + calendarDayType(game, true) + ':' + works + ':' + plans + ':' + fleet
 }
 
 /** Samples exact operating days by historical profile and day type, then replays

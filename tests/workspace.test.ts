@@ -76,7 +76,7 @@ test('an 18-stop draft retains every stop while two local gaps are removed, relo
 })
 
 test('middle demolition splits the service at the original track, keeps its history and can be rejoined only after physical construction', () => {
-  let game = run(blank(), { type: 'saveLine', design: design(corridor) })
+  let game = run(blank(), { type: 'saveLine', design: design(corridor, { initialOperations: 'manual' }) })
   const source = game.lines[0]
   game = run(game, { type: 'buyTrain', id: source.id })
   game = run(game, { type: 'buyTrain', id: source.id })
@@ -185,8 +185,9 @@ test('cutting a branching trunk keeps the detached branch route and ring tracks 
 })
 
 test('through running at a tangent-compatible intermediate node creates an assigned branch', () => {
-  let game = run(blank(), { type: 'saveLine', design: design(corridor) })
-  game = run(game, { type: 'saveLine', design: design([{ x: 550, y: 920 }, { x: 610, y: 920 }], { name: 'Feeder' }) })
+  let game = run(blank(), { type: 'saveLine', design: design(corridor, { initialOperations: 'manual' }) })
+  game = run(game, { type: 'saveLine',
+    design: design([{ x: 550, y: 920 }, { x: 610, y: 920 }], { name: 'Feeder', initialOperations: 'manual' }) })
   const [first, second] = game.lines
   game = run(game, { type: 'buyTrain', id: second.id })
   const selection = { first: first.id, second: second.id, from: first.stops[2], to: second.stops[0] }

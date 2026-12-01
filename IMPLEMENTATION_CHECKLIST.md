@@ -23,9 +23,9 @@ An item is complete after implementation and its stated validation. The working 
 
 ## 4. Fleet planning and operations controls (§12–18, §35)
 
-- [ ] Automatically offer or fund a viable opening fleet at eligible Hong Kong lines, with budget reporting and a safe legacy policy.
-- [ ] Model historical rolling stock, formations, capacity, speed, acceleration, costs and infrastructure requirements with source notes.
-- [ ] Size fleets from potential OD, directional journeys, full running cycles and shared track.
+- [x] Automatically offer or fund a viable opening fleet at eligible Hong Kong lines, with budget reporting and a safe legacy policy.
+- [x] Model historical rolling stock, formations, capacity, speed, acceleration, costs and infrastructure requirements with source notes.
+- [x] Size fleets from potential OD, directional journeys, full running cycles and shared track.
 - [ ] Schedule first and last trains and peak, off-peak and night operations. Reassess on material changes.
 - [ ] Validate saved manual controls and allow restoration or selective locking of automation.
 

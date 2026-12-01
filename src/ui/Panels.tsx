@@ -17,6 +17,7 @@ import { LINE_COLORS, nextStop, stationCapacity, stationPreview, trainLoad } fro
 import { branchStart, waterTrackEnds } from '../engine/planning.ts'
 import type { LineQuote, quoteInsertion } from '../engine/planning.ts'
 import { railPathKey, railReuseOptions, railUsers } from '../engine/rails.ts'
+import { vehiclePrice } from '../engine/rollingStock.ts'
 import { clockwise, lineStationIds, routeFor } from '../engine/services.ts'
 import { stationOperatingState, stationPassengerCounts } from '../engine/stations.ts'
 import type { StationNetwork, StationNode } from '../engine/stations.ts'
@@ -30,6 +31,7 @@ import { dateLabel, districtLabel, gameMoney, lineLabel, number, percent, statio
 import { activeGaps, editControl, isReview, placesHongKongStation } from './interaction.ts'
 import type { EditTarget, LineDraft } from './interaction.ts'
 import { DraftIssues } from './WorkspacePanel.tsx'
+import { OperationsManager } from './OperationsManager.tsx'
 
 export function BackButton({ onClick }: { onClick: () => void }) {
   const { t } = useTranslation()
@@ -217,7 +219,7 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
   const stats = game.hongKong?.lineActivity[line.id]
   const construction = line.works && !serviceOpen(line, game.minute) ? line.works : undefined
   const service = line.stops.length >= 2
-  const price = trainPrice(game)
+  const price = line.operations?.plan ? vehiclePrice(game, line.operations.plan) : trainPrice(game)
   const candidate = cut === 'head' || cut === 'tail' ? cut : cut ? Number(cut) : undefined
   const findSegment = (entry: typeof candidate) => entry === undefined ? undefined : typeof entry === 'number' ? line.track[entry] : line.openEnds?.[entry]
   const segment = findSegment(candidate) ? candidate! : line.track.length ? 0 : line.openEnds?.head ? 'head' : 'tail'
@@ -269,14 +271,15 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
     {game.hongKong && allTrack(line).some((section) => waterTrackEnds(section).length) &&
       <p className="inline-warning">{t('error.waterAlignmentEnd')}</p>}
     {playing && <ActionButton onClick={edit}><Pencil size={16}/>{t('line.edit')}</ActionButton>}
+    {playing && game.hongKong && service && !construction && <OperationsManager game={game} line={line} act={act}/>}
     <section className="detail-section">
       <div className="section-heading"><h3>{t('line.fleet')}</h3></div>
-      {playing && service && <label className="select-field">{t('line.headway')}
+      {playing && service && !line.operations?.plan && <label className="select-field">{t('line.headway')}
         <select value={line.headway} onChange={(event) => act({ type: 'headway', id: line.id, headway: Number(event.target.value) })}>
           {HEADWAYS.map((headway) => <option key={headway} value={headway}>{t('common.minutes', { value: number(headway, locale) })}</option>)}
         </select>
       </label>}
-      {playing && service && <p className="small-hint">{t('line.headwayHint')}</p>}
+      {playing && service && !line.operations?.plan && <p className="small-hint">{t('line.headwayHint')}</p>}
       {line.circular && <Rows entries={services.map((entry) => [directionName(entry.direction),
         entry.interval === undefined ? '—' : t('common.minutes', { value: number(entry.interval, locale) })])}/>}
       {playing && service && game.hongKong && <>
@@ -291,7 +294,9 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
       </>}
       {trains.map((train) => <button type="button" className="entity-row compact-row" onClick={() => pickTrain(train.id)} key={train.id}>
         <TrainFront size={17}/><span><strong>{trainCode(train)}</strong><small>
-          {train.active ? trainLoad(train) + ' / ' + train.capacity : t('train.waiting')}
+          {train.vehicle && <>{t('operations.cars', { count: train.vehicle.cars })} · </>}
+          {train.retiring ? t('operations.retiring') : train.reserve ? t('operations.reserve') :
+            train.active ? trainLoad(train) + ' / ' + train.capacity : t('train.waiting')}
           {trainRoute(train) && ' · ' + trainRoute(train)}
         </small></span><ChevronRight size={15}/>
       </button>)}
@@ -622,7 +627,7 @@ export function TrainPanel({ game, train, playing, act, back, sell, pickLine }: 
       <ActionButton onClick={() => act({ type: 'setTrainActive', id: train.id, active: !train.active })}>
         <TrainFront size={16}/>{t(train.active ? 'train.hold' : 'train.dispatch')}
       </ActionButton>
-      <ActionButton kind="danger" onClick={sell}><Trash2 size={16}/>{t('train.sell')}<small>{gameMoney(game, trainRefund(game), locale)}</small></ActionButton>
+      <ActionButton kind="danger" onClick={sell}><Trash2 size={16}/>{t('train.sell')}<small>{gameMoney(game, trainRefund(game, train), locale)}</small></ActionButton>
     </div>}
   </div>
 }

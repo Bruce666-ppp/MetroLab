@@ -1,6 +1,7 @@
 import { getCity } from './city.ts'
 import { allTrack, headAnchor, openEndOf, tailAnchor } from './alignment.ts'
-import { canAfford, HKD, initialFare, interchangePrice, measurePieces, salvage, spendCapital, trainPrice, trainRefund, upgradePrice } from './economy.ts'
+import { buyRollingStock, canAfford, HKD, initialFare, interchangePrice, measurePieces, salvage, spendCapital, trainPrice, trainRefund, upgradePrice } from './economy.ts'
+import { commissionFleet, compatibleOrders, newFleetTrain, previewFleet, replanEditedLines, reviewFleet } from './fleetPlanning.ts'
 import { clamp } from './geometry.ts'
 import { pairsOf, stationPreview, stationSiteError } from './network.ts'
 import { demolitionCost, quoteConnection, quoteThrough, splitService } from './networkEditing.ts'
@@ -10,10 +11,13 @@ import { branchStart, maxNameLength, newStation, planStationMoves, quoteBranch, 
 import type { LineQuote, PlanningError } from './planning.ts'
 import { refreshBranches, registerRail, splitRailPathAt, splitSectionAt, synchronizeRails } from './rails.ts'
 import { joinSections, lineStationIds, routeFor, trainAssignments } from './services.ts'
+import { reviewDays, validOperatingSettings } from './servicePlan.ts'
+import type { LineOperations, OperatingSettings } from './servicePlan.ts'
+import { DAY } from './calendar.ts'
 import { makeTrain, remapTrain, resetTrain } from './trains.ts'
 import { nearestOnTrack } from './track.ts'
 import { scheduleWorks } from './works.ts'
-import type { Direction, GameState, Point, Line, LineBranch, LineDesign, StationLevel, TrackMethod, TrackSection, TurnoutLocation } from './types.ts'
+import type { Direction, GameState, Point, Line, LineBranch, LineDesign, StationLevel, TrackMethod, TrackSection, Train, TurnoutLocation } from './types.ts'
 
 export const HEADWAYS = [3, 5, 8, 12, 16] as const
 
@@ -36,13 +40,14 @@ export type Action =
   | { type: 'throughLine'; selection: ConnectionSelection; keep: string }
   | { type: 'headway'; id: string; headway: number }
   | { type: 'fare'; id: string; fare: number }
+  | { type: 'configureOperations'; id: string; mode: LineOperations['mode']; settings: OperatingSettings; fare?: number }
   | { type: 'service'; id: string; running: boolean }
   | { type: 'setTrainActive'; id: string; active: boolean }
   | { type: 'sellTrain'; id: string }
 
-export type ActionError = PlanningError | ConnectionError | 'notFound' | 'maxLevel' | 'needsInterchange' | 'invalidHeadway' | 'invalidFare'
+export type ActionError = PlanningError | ConnectionError | 'notFound' | 'maxLevel' | 'needsInterchange' | 'invalidHeadway' | 'invalidFare' | 'invalidOperations'
 
-type Result = { game: GameState; id?: string; cost: number; error?: never }
+type Result = { game: GameState; id?: string; cost: number; procurement?: number; error?: never }
   | { error: ActionError; game?: never; id?: never; cost?: never }
 
 export { maxNameLength } from './planning.ts'
@@ -158,8 +163,16 @@ export function applyAction(current: GameState, action: Action): Result {
     if (city.hongKong && !railsReady && ['saveLine', 'saveBranch', 'removeBranch', 'moveStation', 'insertStation', 'removeStation',
       'removeLine', 'removeSection'].includes(action.type) && !updateInfrastructure()) return { error: 'branchAttachment' }
     if (cost) spendCapital(game, cost)
+    const edited = ['saveLine', 'saveBranch', 'removeBranch', 'moveStation', 'insertStation', 'removeStation', 'removeLine',
+      'removeSection', 'skipStop', 'removeStationTracks', 'throughLine', 'interchange', 'upgradeStation'].includes(action.type)
+    const procurement = city.hongKong && edited ? replanEditedLines(current, game,
+      action.type === 'saveLine' || action.type === 'saveBranch' || action.type === 'throughLine' ? id : undefined) : 0
     game.revision++
-    return { game, cost, id }
+    return { game, cost, id, ...(procurement ? { procurement } : {}) }
+  }
+
+  const refundTrains = (trains: Train[]) => {
+    if (trains.length) salvage(game, trains.reduce((sum, train) => sum + trainRefund(game, train), 0))
   }
 
   const reviseService = (affected: Set<string>) => {
@@ -195,19 +208,19 @@ export function applyAction(current: GameState, action: Action): Result {
     }
     const index = game.lines.indexOf(line)
     game.lines.splice(index, 1, ...parts)
-    let sold = 0
+    const sold: Train[] = []
     game.trains = game.trains.filter((train) => {
       if (train.lineId !== line.id) return true
       const fallback = parts.find((part) => part.stops.length >= 2)
       const match = parts.find((part) => part.stops.length >= 2 && lineStationIds(part).includes(trainStops.get(train.id) ?? '')) ?? fallback
-      if (!match) { sold++; return false }
+      if (!match) { sold.push(train); return false }
       train.lineId = match.id
       if (!match.circular) delete train.loopDirection
       if (!match.branches?.some((branch) => branch.id === train.routeId)) delete train.routeId
       resetTrain(train)
       return true
     })
-    if (sold) salvage(game, sold * trainRefund(game))
+    refundTrains(sold)
     return parts[0]?.id
   }
 
@@ -371,8 +384,7 @@ export function applyAction(current: GameState, action: Action): Result {
       }
       game.lines = game.lines.filter((line) => line.stops.length >= 2 || line.openEnds?.head || line.openEnds?.tail)
       const lineIds = new Set(game.lines.filter((line) => line.stops.length >= 2).map((line) => line.id))
-      const retired = game.trains.filter((entry) => !lineIds.has(entry.lineId)).length
-      if (retired) salvage(game, retired * trainRefund(game))
+      refundTrains(game.trains.filter((entry) => !lineIds.has(entry.lineId)))
       game.trains = game.trains.filter((train) => lineIds.has(train.lineId))
       if (city.hongKong) {
         const kept = new Set(game.lines.flatMap((entry) => allTrack(entry).flatMap((section) => section.rails?.map(({ id }) => id) ?? [])))
@@ -432,8 +444,7 @@ export function applyAction(current: GameState, action: Action): Result {
         }
         if (old.stops.length < 2) {
           reviseService(new Set([old.id]))
-          const retired = game.trains.filter((train) => train.lineId === old.id).length
-          if (retired) salvage(game, retired * trainRefund(game))
+          refundTrains(game.trains.filter((train) => train.lineId === old.id))
           game.trains = game.trains.filter((train) => train.lineId !== old.id)
         } else if (keepService) {
           for (const train of game.trains) if (train.lineId === old.id) remapTrain(train, previous, old)
@@ -444,6 +455,7 @@ export function applyAction(current: GameState, action: Action): Result {
       const number = Math.max(0, ...game.lines.map((line) => line.number)) + 1
       game.lines.push({ ...design, id, number, headway: 5, releaseAt: game.minute,
         ...(city.hongKong ? { builtCost: quote.cost, fare: initialFare(game), suspended: false,
+          operations: { mode: action.design.initialOperations ?? 'auto', settings: {} },
           ...(action.design.scheduled ? { works: scheduleWorks(game, design.track.concat(Object.values(openEnds)), quote.newStations.length) } : {}) } : {}) })
       return finish(id, quote.cost)
     }
@@ -497,8 +509,7 @@ export function applyAction(current: GameState, action: Action): Result {
       if (!game.lines.some((line) => line.id === action.id)) return { error: 'notFound' }
       reviseService(new Set([action.id]))
       game.lines = game.lines.filter((line) => line.id !== action.id)
-      const retired = game.trains.filter((entry) => entry.lineId === action.id).length
-      if (retired) salvage(game, retired * trainRefund(game))
+      refundTrains(game.trains.filter((entry) => entry.lineId === action.id))
       game.trains = game.trains.filter((train) => train.lineId !== action.id)
       return finishDemolition(action.id)
     }
@@ -555,7 +566,6 @@ export function applyAction(current: GameState, action: Action): Result {
       const line = game.lines.find((line) => line.id === action.id)
       if (!line) return { error: 'notFound' }
       if (line.stops.length < 2) return { error: 'needsStops' }
-      const train = makeTrain(action.id, game.nextId++, Boolean(city.hongKong))
       const choices = trainAssignments(line)
       const fleet = game.trains.filter((entry) => entry.lineId === line.id)
       const count = (choice: typeof choices[number]) => fleet.filter((entry) => entry.routeId === choice.routeId &&
@@ -564,10 +574,40 @@ export function applyAction(current: GameState, action: Action): Result {
         choices.find((choice) => choice.routeId === action.routeId && choice.loopDirection === action.loopDirection) :
         choices.reduce((best, choice) => count(choice) < count(best) ? choice : best)
       if (!selected) return { error: 'notFound' }
+      const chosen = line.operations?.plan
+      const order = city.hongKong && line.operations?.plan ? compatibleOrders(game, line).find((available) =>
+        available.model === chosen?.model && available.cars === chosen?.cars) : undefined
+      const train = order ? newFleetTrain(game, line, order,
+        { routeId: selected.routeId, direction: selected.loopDirection ?? 1 }) : makeTrain(action.id, game.nextId++, Boolean(city.hongKong))
       Object.assign(train, selected)
       resetTrain(train)
+      const price = train.vehicle?.price ?? trainPrice(game)
+      if (!canAfford(current, price)) return { error: 'funds' }
       game.trains.push(train)
-      return finish(train.id, trainPrice(game))
+      buyRollingStock(game, price)
+      const result = finish(train.id)
+      return result.game ? { ...result, cost: price } : result
+    }
+    case 'configureOperations': {
+      const line = game.lines.find((entry) => entry.id === action.id)
+      if (!line || !city.hongKong) return { error: 'notFound' }
+      if (!validOperatingSettings(action.settings)) return { error: 'invalidOperations' }
+      if (action.fare !== undefined) {
+        if (!Number.isInteger(action.fare) || action.fare < HKD.minimumFare || action.fare > HKD.maximumFare) return { error: 'invalidFare' }
+        line.fare = action.fare
+      }
+      if (line.stops.length < 2) return { error: 'needsStops' }
+      const replace = action.mode === 'manual' || action.settings.model !== undefined || action.settings.cars !== undefined
+      const plan = previewFleet(game, line.suspended ? { ...line, suspended: false } : line, action.settings, replace)
+      if (!plan) return { error: 'invalidOperations' }
+      if (!plan.fleet || action.settings.fleet !== undefined && plan.fleet < action.settings.fleet) return { error: 'funds' }
+      const paid = commissionFleet(game, line, plan, replace)
+      const settings = action.mode === 'manual' ? { model: plan.model, cars: plan.cars, fleet: plan.fleet, reserve: plan.reserves,
+        first: plan.first, last: plan.last, ...action.settings } : action.settings
+      line.operations = { mode: action.mode, settings, plan: { ...plan, purchase: 0 },
+        ...(action.mode === 'auto' ? { reviewAt: game.minute + reviewDays * DAY } : {}) }
+      const result = finish(line.id)
+      return result.game ? { ...result, cost: paid } : result
     }
     case 'headway': {
       const line = game.lines.find((entry) => entry.id === action.id)
@@ -588,7 +628,10 @@ export function applyAction(current: GameState, action: Action): Result {
       } else {
         line.suspended = !action.running
         if (!action.running) reviseService(new Set([line.id]))
-        else line.releaseAt = game.minute
+        else {
+          line.releaseAt = game.minute
+          reviewFleet(game, line, true)
+        }
       }
       return finish(line.id)
     }
@@ -605,7 +648,7 @@ export function applyAction(current: GameState, action: Action): Result {
       }
       if (action.type === 'sellTrain') {
         game.trains = game.trains.filter((entry) => entry !== train)
-        salvage(game, trainRefund(game))
+        salvage(game, trainRefund(game, train))
       } else {
         train.active = action.active
       }

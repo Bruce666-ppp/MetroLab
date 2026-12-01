@@ -1,5 +1,6 @@
 import { citiesList } from './city.ts'
 import { LEGACY_EPOCH } from './calendar.ts'
+import { reviewFleet } from './fleetPlanning.ts'
 import { headAnchor, legacyTrack, tailAnchor } from './alignment.ts'
 import { blankTotals, HKD, trackMethods } from './economy.ts'
 import { distance } from './geometry.ts'
@@ -206,11 +207,21 @@ export function loadGame(storage: StorageIO): SaveSlot | undefined {
       game.version = 4
     }
     if (slot.game.version === 3) slot.game.version = 4
-    if (![4, 5, 6, SAVE_VERSION].includes(slot.game.version) || !validGame(slot.game, true)) return undefined
+    if (![4, 5, 6, 7, SAVE_VERSION].includes(slot.game.version) || !validGame(slot.game, true)) return undefined
     if (slot.game.version < 7) slot.game.calendarStart ??= LEGACY_EPOCH
     if (slot.game.calendarStart !== undefined && (typeof slot.game.calendarStart !== 'string' ||
       !/^\d{4}-\d\d-\d\d$/.test(slot.game.calendarStart) || !Number.isFinite(Date.parse(slot.game.calendarStart)))) return undefined
     slot.game.stationActivity ??= {}
+    if (slot.game.version < 8) {
+      const game = slot.game as GameState
+      game.today = { ...blankTotals(), ...game.today }
+      game.lifetime = { ...blankTotals(), ...game.lifetime }
+      if (game.operatingBook) {
+        for (const report of [...Object.values(game.operatingBook.periods), game.operatingBook.lastAdvance]) {
+          if (report) report.totals = { ...blankTotals(), ...report.totals }
+        }
+      }
+    }
     if (slot.game.cityId === HONG_KONG) {
       const game = slot.game as GameState
       game.hongKong ??= blankOperations()
@@ -224,6 +235,13 @@ export function loadGame(storage: StorageIO): SaveSlot | undefined {
         synchronizeRails(game)
         for (const station of game.stations) if (game.lines.filter((line) => line.stops.includes(station.id)).length > 1) station.interchange = true
       } else if (!restoreRails(game)) return undefined
+      if (game.version < 8) {
+        const allocated = new Set(game.trains.map((train) => train.lineId))
+        for (const line of game.lines) {
+          line.operations ??= { mode: allocated.has(line.id) ? 'manual' : 'auto', settings: {} }
+          reviewFleet(game, line)
+        }
+      }
     }
     slot.game.version = SAVE_VERSION
     return slot as SaveSlot

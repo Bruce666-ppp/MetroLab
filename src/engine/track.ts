@@ -285,7 +285,9 @@ export interface TrackProfile { length: number; duration: number; nodes: SpeedNo
 const profiles = new WeakMap<TrackSection, Map<string, TrackProfile>>()
 const accelerationInUnits = (value: number) => value * 3600 / ENGINEERING.metersPerUnit
 
-function buildProfile(section: TrackSection, speed: number, direction: Direction): TrackProfile {
+interface VehicleMotion { acceleration: number; braking: number }
+
+function buildProfile(section: TrackSection, speed: number, direction: Direction, motion: VehicleMotion): TrackProfile {
   const length = trackLength(section.pieces)
   if (section.legacy) {
     const duration = length / speed
@@ -309,8 +311,8 @@ function buildProfile(section: TrackSection, speed: number, direction: Direction
   const constrain = (from: SpeedNode, to: SpeedNode, acceleration: number) => {
     to.velocity = Math.min(to.velocity, Math.sqrt(from.velocity ** 2 + 2 * accelerationInUnits(acceleration) * Math.abs(to.offset - from.offset)))
   }
-  for (let index = 1; index < nodes.length; index++) constrain(nodes[index - 1], nodes[index], ENGINEERING.acceleration)
-  for (let index = nodes.length - 1; index >= 1; index--) constrain(nodes[index], nodes[index - 1], ENGINEERING.braking)
+  for (let index = 1; index < nodes.length; index++) constrain(nodes[index - 1], nodes[index], motion.acceleration)
+  for (let index = nodes.length - 1; index >= 1; index--) constrain(nodes[index], nodes[index - 1], motion.braking)
   for (let index = 1; index < nodes.length; index++) {
     const a = nodes[index - 1]
     const b = nodes[index]
@@ -319,12 +321,12 @@ function buildProfile(section: TrackSection, speed: number, direction: Direction
   return { length, duration: nodes.at(-1)!.minute, nodes }
 }
 
-export function trackProfile(section: TrackSection, speed: number, direction: Direction): TrackProfile {
+export function trackProfile(section: TrackSection, speed: number, direction: Direction, motion: VehicleMotion = ENGINEERING): TrackProfile {
   const cached = profiles.get(section) ?? new Map<string, TrackProfile>()
-  const key = speed + '|' + direction
+  const key = speed + '|' + direction + '|' + motion.acceleration + '|' + motion.braking
   const existing = cached.get(key)
   if (existing) return existing
-  const profile = buildProfile(section, speed, direction)
+  const profile = buildProfile(section, speed, direction, motion)
   cached.set(key, profile)
   profiles.set(section, cached)
   return profile

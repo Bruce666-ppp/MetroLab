@@ -1,6 +1,7 @@
 import { developCity, getCity } from './city.ts'
-import { HONG_KONG_OPENING, LEGACY_EPOCH, TICK } from './calendar.ts'
+import { DAY, HONG_KONG_OPENING, LEGACY_EPOCH, TICK } from './calendar.ts'
 import { applyOperatingMinute, blankTotals, grantMilestones, HKD, INITIAL_BUDGET, netOperating } from './economy.ts'
+import { reviewFleet } from './fleetPlanning.ts'
 import { cityCoverage, getDistrictAccess, lineLength, servedStationIds } from './network.ts'
 import type { DistrictAccess } from './network.ts'
 import { DEMAND_INTERVAL, generateDemand, processPassengers } from './passengers.ts'
@@ -9,7 +10,7 @@ import { dayReport, emptyModes, rememberDay } from './reports.ts'
 import { workSignature } from './works.ts'
 import type { GameState, Mode } from './types.ts'
 
-export const SAVE_VERSION = 7
+export const SAVE_VERSION = 8
 export { TICK } from './calendar.ts'
 
 export const blankOperations = () => ({ lineActivity: {}, od: {}, alternatives: emptyModes() })
@@ -45,15 +46,17 @@ export function advanceGame(previous: GameState, minutes: number): GameState {
   let coverage: number | undefined
   let construction = workSignature(game)
   for (let i = 0; i < steps; i++) {
-    if ((game.minute + TICK) % 1440 === 0) rememberDay(game, dayReport(game, game.minute + TICK))
+    if ((game.minute + TICK) % DAY === 0) rememberDay(game, dayReport(game, game.minute + TICK))
     game.minute += TICK
-    if (game.minute % 1440 === 0 && game.hongKong) {
+    if (game.minute % DAY === 0 && game.hongKong) {
+      const previousActivity = game.hongKong.lineActivity
       game.hongKong = blankOperations()
       game.today = blankTotals()
       game.stationActivity = {}
       game.districtDemand = {}
       const pending = workSignature(game)
       if (pending !== construction) { access = undefined; construction = pending }
+      for (const line of game.lines) if (reviewFleet(game, line, false, previousActivity[line.id])) access = undefined
       coverage = undefined
     }
     processPassengers(game)
@@ -76,7 +79,7 @@ export function advanceGame(previous: GameState, minutes: number): GameState {
       game.hourArrivals = game.lifetime.arrived
       game.hourBalance = balance
     }
-    if (game.minute % 1440 === 0 && !game.hongKong) {
+    if (game.minute % DAY === 0 && !game.hongKong) {
       game.today = blankTotals()
       game.stationActivity = {}
       game.growth = { ...game.growth }
