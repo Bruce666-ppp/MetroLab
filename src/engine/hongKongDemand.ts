@@ -1,9 +1,10 @@
 import { calendarDayType, LEGACY_EPOCH } from './calendar.ts'
+import type { DayType } from './calendar.ts'
 import { minuteOfDay } from './city.ts'
 import { post } from './economy.ts'
 import { distance } from './geometry.ts'
 import { ferryAccess, hongKong } from './hongKong.ts'
-import { gateways, historicalProfile } from './hkHistory.ts'
+import { gateways, historicalProfile, priceScale } from './hkHistory.ts'
 import type { HistoricalProfile } from './hkHistory.ts'
 import type { DistrictAccess } from './network.ts'
 import { makeRoutingNetwork, routesFrom } from './routing.ts'
@@ -60,13 +61,16 @@ const purposes = [
     out: hourly(.22, { 9: 1, 10: 2, 11: 3, 12: 1, 14: 3, 15: 2, 16: 2 }),
     back: hourly(.22, { 11: 1, 12: 2, 13: 1, 15: 2, 16: 3, 17: 2, 18: 1 }) },
   { ...templates[2], share: .04, id: 'crossDistrict', weekend: 1.08 },
+  { ...templates[4], share: 0, id: 'crossBorder', field: 'visitors', weekend: 1.15 },
 ] as const
+export type TripPurpose = typeof purposes[number]['id']
+export const tripPurposes = purposes.map(({ id }) => id)
 const weekendOut = hourly(.23, { 8: .5, 9: 1.8, 10: 2.8, 11: 3.7, 12: 4.4, 13: 3.9, 14: 4, 15: 4, 16: 3.4, 17: 3.1, 18: 2.9, 19: 2 })
 const weekendBack = hourly(.23, { 11: .6, 12: 1.2, 13: 2.2, 14: 3.2, 15: 3.6, 16: 4.2, 17: 5, 18: 5.6, 19: 5, 20: 4.3, 21: 3.5, 22: 1.8 })
 
 interface TripPair {
   key: string; bank: number; km: number; baseline: number; ferryWalk: number; indexed: number
-  harbour: boolean; feeders: number; tram: boolean; regional: boolean
+  harbour: boolean; feeders: number; tram: boolean; regional: boolean; corridor: 'east' | 'central' | 'west'
 }
 
 const banks = zones.map((zone) => zone.id.startsWith('1'))
@@ -75,30 +79,34 @@ const pairs: TripPair[] = zones.flatMap((origin, i) => zones.map((target, j) => 
   const km = i === j ? Math.max(.55, Math.min(2.6, Math.sqrt(origin.areaKm2) * .43)) : Math.max(.42, distance(origin.center, target.center) / 100)
   const harbour = banks[i] !== banks[j]
   const feeders = (origin.gateway?.extraMinutes ?? 0) + (target.gateway?.extraMinutes ?? 0)
-  const bank = origin.gateway && target.gateway ? 5 : feeders ? harbour ? 4 : 3 : harbour ? 2 : banks[i] ? 0 : 1
+  const boundary = origin.gateway?.id === 'boundary' || target.gateway?.id === 'boundary'
+  const bank = origin.gateway && target.gateway ? 5 : boundary ? 6 : feeders ? harbour ? 4 : 3 : harbour ? 2 : banks[i] ? 0 : 1
+  const across = (origin.center.x + target.center.x) / 2
   return { key: origin.id + '>' + target.id, bank, km, harbour, feeders, baseline: 7 + km * 3.25 + (harbour ? 13 : 0) + feeders,
-    ferryWalk: (piers[i] + piers[j]) / 8, indexed: i * count + j,
+    ferryWalk: (piers[i] + piers[j]) / 8, indexed: i * count + j, corridor: across < 760 ? 'west' : across > 1060 ? 'east' : 'central',
     tram: !feeders && banks[i] && banks[j] && [origin, target].every((zone) => zone.center.y < 1080 && zone.center.x > 300),
     regional: Boolean(origin.gateway || target.gateway) && [origin, target].every((zone) =>
       zone.gateway || zone.center.x > 720 && zone.center.x < 1120 && zone.center.y < 740) }
 }))
 
-const controls = [...TCS_WEEKDAY, 1_350_000, 480_000, 0]
+const controls = [...TCS_WEEKDAY, 1_350_000, 480_000, 0, 105_000]
 let referenceSums: number[][] | undefined
 function weightsFor(profile: HistoricalProfile) {
   const activity = profile.zones.concat(profile.gateway)
   return purposes.map((purpose) => {
-  const values = new Float64Array(pairs.length)
-  const bankSum = new Array<number>(controls.length).fill(0)
-  for (const pair of pairs) {
-    const i = Math.floor(pair.indexed / count), j = pair.indexed % count
-    if (!controls[pair.bank] || purpose.id === 'crossDistrict' && i === j) continue
-    const weight = activity[i].residents * activity[j][purpose.field] /
-      (1 + (pair.baseline / (purpose.field === 'jobs' ? 28 : 16)) ** 2.1)
-    values[pair.indexed] = weight
-    bankSum[pair.bank] += weight
-  }
-  return { values, bankSum }
+    const values = new Float64Array(pairs.length)
+    const bankSum = new Array<number>(controls.length).fill(0)
+    for (const pair of pairs) {
+      const i = Math.floor(pair.indexed / count), j = pair.indexed % count
+      if (!controls[pair.bank] || (purpose.id === 'crossBorder') !== (pair.bank === 6) || purpose.id === 'crossDistrict' && i === j) continue
+      const visitors = zones[i].gateway?.id === 'airport' || zones[i].gateway?.id === 'boundary' ?
+        activity[i].visitors * .34 : 0
+      const weight = (activity[i].residents + visitors) * activity[j][purpose.field] /
+        (1 + (pair.baseline / (purpose.field === 'jobs' ? 28 : 16)) ** 2.1)
+      values[pair.indexed] = weight
+      bankSum[pair.bank] += weight
+    }
+    return { values, bankSum }
   })
 }
 
@@ -106,13 +114,22 @@ const gravityCache = new Map<string, Float64Array[]>()
 function gravityFor(profile: HistoricalProfile) {
   const cached = gravityCache.get(profile.key)
   if (cached) return cached
-  referenceSums ??= weightsFor(historicalProfile({ minute: 0, calendarStart: '2021-07-01' })).map((entry) => entry.bankSum)
+  if (!referenceSums) {
+    const open = weightsFor(historicalProfile({ minute: 0, calendarStart: '2024-01-01' }))
+    referenceSums = weightsFor(historicalProfile({ minute: 0, calendarStart: '2021-07-01' })).map(({ bankSum }, index) =>
+      bankSum.map((sum, bank) => bank === 6 ? open[index].bankSum[bank] : sum))
+  }
   const gravity = weightsFor(profile).map(({ values, bankSum }, index) => {
+    const purpose = purposes[index]
+    const cohort = purpose.id === 'school' ? .7 + .3 * profile.age.child / .109 :
+      purpose.id === 'health' ? .8 + .2 * profile.age.senior / .1958 :
+      purpose.id === 'work' ? profile.age.workingAge / .6952 : purpose.id === 'business' ? profile.labour : 1
     const factors = bankSum.map((sum, bank) => {
       if (!sum) return 0
       const ratio = sum / (referenceSums![index][bank] || sum)
       const era = profile.year >= 2021 ? 1 : Math.min(1, .64 + (profile.year - 1979) * .009)
-      return .5 * controls[bank] * purposes[index].share * era * Math.sqrt(ratio) / sum
+      const share = bank === 6 ? 1 : purpose.share
+      return .5 * controls[bank] * share * era * (bank === 6 ? ratio : Math.sqrt(ratio)) * cohort * profile.activeTravel / sum
     })
     for (const pair of pairs) values[pair.indexed] *= factors[pair.bank]
     return values
@@ -126,9 +143,7 @@ const weekdayPeaks = [8, 18].map((h) => purposes.reduce((sum, purpose) => sum + 
 const weekdayControl = (hour: number) => hour === 8 ? .13 / weekdayPeaks[0] : hour === 18 ? .14 / weekdayPeaks[1] :
   .73 / (1 - weekdayPeaks[0] - weekdayPeaks[1])
 
-function timeWeights(clock: DemandClock) {
-  const hour = Math.floor(minuteOfDay(clock.minute) / 60)
-  const dayType = calendarDayType(clock, true)
+function hourWeights(hour: number, dayType: DayType) {
   const weekend = dayType !== 'weekday'
   const factor = weekend ? 1 : weekdayControl(hour)
   return purposes.map((purpose) => {
@@ -137,20 +152,25 @@ function timeWeights(clock: DemandClock) {
     return [factor * rate * (weekend ? weekendOut : purpose.out)[hour], factor * rate * (weekend ? weekendBack : purpose.back)[hour]]
   })
 }
+const timeWeights = (clock: DemandClock) => hourWeights(Math.floor(minuteOfDay(clock.minute) / 60), calendarDayType(clock, true))
 
-function expectedPair(i: number, j: number, rates: number[][], gravity: Float64Array[]) {
+function expectedPair(i: number, j: number, rates: number[][], gravity: Float64Array[], purposeIndex = -1) {
   const outgoing = i * count + j
   const incoming = j * count + i
-  return purposes.reduce((sum, _, purpose) => sum + gravity[purpose][outgoing] * rates[purpose][0] +
-    gravity[purpose][incoming] * rates[purpose][1], 0)
+  const trips = (purpose: number) => gravity[purpose][outgoing] * rates[purpose][0] + gravity[purpose][incoming] * rates[purpose][1]
+  return purposeIndex < 0 ? purposes.reduce((sum, _, purpose) => sum + trips(purpose), 0) : trips(purposeIndex)
 }
 
-export function demandDirections(id: string, time: number | DemandClock) {
+export function demandDirections(id: string, time: number | DemandClock, purpose?: TripPurpose) {
   const origin = zones.findIndex((zone) => zone.id === id)
-  if (origin < 0) return { total: 0, destinations: [] as { id: string; trips: number; point: { x: number; y: number } }[] }
-  const clock = asClock(time), gravity = gravityFor(historicalProfile(clock)), rates = timeWeights(clock)
-  const links = zones.slice(0, typeof time === 'number' ? localCount : count).map((zone, j) =>
-    ({ id: zone.id, trips: expectedPair(origin, j, rates, gravity), point: zone.center }))
+  if (origin < 0) return { total: 0, destinations: [] as { id: string; trips: number; point: { x: number; y: number }; mode?: AlternativeMode; cost?: number }[] }
+  const clock = asClock(time), profile = historicalProfile(clock), gravity = gravityFor(profile), rates = timeWeights(clock)
+  const other = alternativesFor(profile, isPeak(clock))
+  const purposeIndex = purposes.findIndex((entry) => entry.id === purpose)
+  const links = zones.slice(0, typeof time === 'number' ? localCount : count).map((zone, j) => {
+    const { mode, cost } = other[origin * count + j]
+    return { id: zone.id, trips: expectedPair(origin, j, rates, gravity, purposeIndex), point: zone.center, mode, cost }
+  })
   return { total: Math.round(links.reduce((sum, link) => sum + link.trips, 0)),
     destinations: links.filter((link) => link.id !== id && link.trips >= 1).sort((a, b) => b.trips - a.trips).slice(0, 5) }
 }
@@ -189,15 +209,96 @@ export function activityPopulation(id: string, day: number | DemandClock, hour: 
   }, profile.zones[index]?.residents ?? profile.gateway[index - localCount]?.residents ?? 0)))
 }
 
+function accessibleStops(access: Record<string, DistrictAccess>, profile: HistoricalProfile) {
+  return zones.map((zone) => {
+    if (!zone.gateway) return access[zone.id]?.choices ?? []
+    const proxy = access[zone.gateway.proxy]?.choices ?? []
+    const feeder = zone.gateway.extraMinutes * (profile.electrified && zone.gateway.group === 'east' ? .8 : 1)
+    return proxy.map((choice) => ({ ...choice, minutes: choice.minutes.map((time) => time + feeder),
+      shares: choice.shares.map((share) => share * .42) }))
+  })
+}
+
+export const demandWindows = ['morning', 'midday', 'evening', 'night', 'weekend'] as const
+export type DemandWindow = typeof demandWindows[number]
+export interface RouteDemand {
+  forward: number
+  reverse: number
+  trips: number
+}
+
+// Estimate the busiest segment in each direction in one representative hour.
+// This forecast can be computed before any vehicles or actual station queues exist.
+export function forecastRouteDemand(clock: DemandClock, access: Record<string, DistrictAccess>, stops: readonly string[],
+  elapsed: readonly number[], fare: number, headway: number, loopMinutes = 0): Record<DemandWindow, RouteDemand> {
+  const hours = [8, 13, 18, 22, 14]
+  const profile = historicalProfile(clock), gravity = gravityFor(profile)
+  const stopIndex = new Map(stops.map((id, index) => [id, index]))
+  const markets = accessibleStops(access, profile).flatMap((choices, zone) => {
+    const stations = choices.flatMap((choice) => {
+      const index = stopIndex.get(choice.stationId)
+      return index === undefined ? [] : [{ ...choice, index }]
+    })
+    return stations.length ? [{ zone, stations }] : []
+  })
+  const fareMinutes = fare * MODE_VALUE / priceScale(clock)
+  return Object.fromEntries(demandWindows.map((period, band) => {
+    const rates = hourWeights(hours[band], period === 'weekend' ? 'weekend' : 'weekday')
+    const alternatives = alternativesFor(profile, period === 'morning' || period === 'evening')
+    const forward = new Float64Array(stops.length + 1), reverse = new Float64Array(stops.length + 1)
+    let trips = 0
+    for (const origin of markets) for (const target of markets) {
+      const pair = origin.zone * count + target.zone, incoming = target.zone * count + origin.zone
+      for (const from of origin.stations) for (const to of target.stations) {
+        if (from.index === to.index) continue
+        const length = Math.abs(elapsed[from.index] - elapsed[to.index])
+        const wraps = loopMinutes > 0 && loopMinutes - length < length
+        const journey = (wraps ? loopMinutes - length : length) + headway / 2 + fareMinutes
+        let passengers = 0
+        for (const [i, { profile: field }] of purposes.entries()) {
+          const out = gravity[i][pair] * rates[i][0] * from.shares[0] * to.shares[field]
+          const back = gravity[i][incoming] * rates[i][1] * from.shares[field] * to.shares[0]
+          if (out) passengers += out * .91 / (1 + Math.exp(
+            (journey + from.minutes[0] + to.minutes[field] - alternatives[pair].cost) / 5.5))
+          if (back) passengers += back * .91 / (1 + Math.exp(
+            (journey + from.minutes[field] + to.minutes[0] - alternatives[pair].cost) / 5.5))
+        }
+        const hourly = passengers * (MINUTES_PER_HOUR / INTERVAL)
+        trips += hourly
+        const low = Math.min(from.index, to.index), high = Math.max(from.index, to.index)
+        const segment = (from.index < to.index) !== wraps ? forward : reverse
+        if (wraps) {
+          segment[0] += hourly
+          segment[low] -= hourly
+          segment[high] += hourly
+          segment[stops.length] -= hourly
+        } else {
+          segment[low] += hourly
+          segment[high] -= hourly
+        }
+      }
+    }
+    const busiest = (segments: Float64Array) => {
+      let peak = 0, running = 0
+      for (const delta of segments) { running += delta; peak = Math.max(peak, running) }
+      return Math.round(peak)
+    }
+    return [period, { forward: busiest(forward), reverse: busiest(reverse), trips: Math.round(trips) }]
+  })) as Record<DemandWindow, RouteDemand>
+}
+
 function alternative(pair: TripPair, peak: boolean, profile: HistoricalProfile) {
+  const directTunnel = pair.corridor === 'east' && profile.eastRoad || pair.corridor === 'west' && profile.westRoad
+  const roadRelief = pair.harbour ? directTunnel ? 5 : profile.eastRoad ? 1 : 0 : 0
   const walk = pair.harbour || pair.feeders || pair.km > 3.8 ? Infinity : 3 + pair.km * 15.2
-  const bus = pair.baseline + (peak ? 5 : 1) + MODE_VALUE * (pair.harbour ? 15 : 7)
+  const bus = pair.baseline + (peak ? 5 : 1) + MODE_VALUE * (pair.harbour ? 15 : 7) - roadRelief
   const minibus = pair.harbour || pair.feeders > 25 ? Infinity : 9 + pair.km * 2.8 + pair.feeders + (peak ? 6 : 2) + MODE_VALUE * 10
   const tram = pair.tram ? 9 + pair.km * 5.1 : Infinity
   const ferry = !pair.harbour ? Infinity : 19 + 1.8 * pair.km + pair.ferryWalk + pair.feeders + MODE_VALUE * 7
   const car = 12 + pair.km * 1.85 + pair.feeders * .72 + (peak ? 9 : 2) + (pair.harbour ? 12 : 0) +
-    MODE_VALUE * 18 + (profile.year < 1990 ? 15 : 9)
-  const regionalRail = pair.regional ? 19 + pair.km * 1.6 + pair.feeders * (profile.electrified ? .68 : .9) +
+    MODE_VALUE * 18 + (profile.year < 1990 ? 15 : 9) - roadRelief
+  const regionalRail = pair.bank === 6 && profile.expressBoundary ? 20 + pair.km * 1.5 :
+    pair.regional ? 19 + pair.km * 1.6 + pair.feeders * (profile.electrified ? .68 : .9) +
     (profile.electrified ? 1 : 8) : Infinity
   const costs = [walk, bus, minibus, tram, ferry, car, regionalRail]
   const best = Math.min(...costs)
@@ -245,13 +346,7 @@ function rounded(game: GameState, key: string, value: number, maximum = Infinity
 export function generateHongKongDemand(game: GameState, access: Record<string, DistrictAccess>, admit: (game: GameState, id: string, group: PassengerGroup) => number) {
   const profile = historicalProfile(game), rates = timeWeights(game), gravity = gravityFor(profile)
   const flow = demandFor(game, profile, rates, gravity)
-  const stops = zones.map((zone) => {
-    if (!zone.gateway) return access[zone.id]?.choices ?? []
-    const proxy = access[zone.gateway.proxy]?.choices ?? []
-    const feeder = zone.gateway.extraMinutes * (profile.electrified && zone.gateway.group === 'east' ? .8 : 1)
-    return proxy.map((choice) => ({ ...choice, minutes: choice.minutes.map((time) => time + feeder),
-      shares: choice.shares.map((share) => share * .42) }))
-  })
+  const stops = accessibleStops(access, profile)
   const network = stops.some((stop) => stop.length) ? makeRoutingNetwork(game) : undefined
   const plans = new Map<string, ReturnType<typeof routesFrom>>()
   const paths = new Map<string, Journey | undefined>()

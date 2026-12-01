@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { gateways, historicalProfile, historicalZone, historicEvents } from '../src/engine/hkHistory.ts'
 import { hongKong } from '../src/engine/hongKong.ts'
+import { getCity } from '../src/engine/city.ts'
+import { demandDirections, forecastRouteDemand } from '../src/engine/hongKongDemand.ts'
+import { getDistrictAccess } from '../src/engine/network.ts'
 import { newGame } from '../src/engine/simulation.ts'
+import type { Station } from '../src/engine/types.ts'
 
 const at = (calendarStart: string) => ({ calendarStart, minute: 420 })
 const profile = (date: string) => historicalProfile(at(date))
@@ -41,4 +45,31 @@ test('dated events change regional activity without adding rail to the player ne
   assert.ok(now.some((event) => event.id === 'disney' && event.source.startsWith('https://')))
   assert.ok(!now.some((event) => event.id === 'crossBorder'))
   assert.ok(historicEvents(at('2026-12-01')).every((event) => !event.zone || hongKong.zones.some((zone) => zone.id === event.zone)))
+})
+
+test('directional OD reflects work returns, airport relocation and border reopening', () => {
+  const clock = (calendarStart: string, hour: number) => ({ calendarStart, minute: hour * 60 })
+  const work = (district: string, hour: number) => demandDirections(district, clock('1979-10-02', hour), 'work').total
+  assert.ok(work('111', 8) > 2 * work('111', 18))
+  assert.ok(work('121S', 18) > 2 * work('121S', 8))
+  const boundary = (date: string) => demandDirections('@boundary', clock(date, 18), 'crossBorder').total
+  assert.ok(boundary('2023-02-06') > 10 * boundary('2023-02-03'))
+  const tourism = (district: string, date: string) => demandDirections(district, clock(date, 18), 'tourism').total
+  assert.ok(tourism('@airport', '1998-07-07') > tourism('@airport', '1998-07-03'))
+  assert.ok(tourism('286', '1998-07-07') < tourism('286', '1998-07-03'))
+})
+
+test('pre-opening forecast distinguishes dense and sparse corridors before any train has run', () => {
+  const forecast = (points: number[][]) => {
+    const stations = points.map(([x, y], number): Station => ({ id: String(number), number, name: '',
+      position: { x, y }, district: '', level: 1, interchange: false, builtCost: 0 }))
+    const access = getDistrictAccess(getCity('hong-kong'), stations)
+    return forecastRouteDemand(at('1979-10-01'), access, ['0', '1'], [0, 5], 2, 6)
+  }
+  const dense = forecast([[303.5, 907.4], [635.2, 911.6]])
+  const sparse = forecast([[961.4, 376.5], [1003.9, 247.8]])
+  assert.ok(dense.morning.forward > sparse.morning.forward * 5)
+  assert.ok(dense.morning.forward > dense.morning.reverse)
+  assert.ok(dense.evening.reverse > dense.evening.forward)
+  assert.ok(dense.midday.trips < dense.morning.trips)
 })

@@ -17,8 +17,8 @@ An item is complete after implementation and its stated validation. The working 
 
 ## 3. Residents, trips and alternatives (§8–11, §34, §36)
 
-- [ ] Verify spatial population and employment distributions and regional totals.
-- [ ] Expose time- and purpose-specific OD, commuting direction, accessibility and alternative modes.
+- [x] Verify spatial population and employment distributions and regional totals.
+- [x] Expose time- and purpose-specific OD, commuting direction, accessibility and alternative modes.
 - [ ] Verify demand without rail, a dense and a sparse corridor, cross-harbour mode shift, parallel routing, service reductions and demolition.
 
 ## 4. Fleet planning and operations controls (§12–18, §35)

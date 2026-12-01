@@ -9,7 +9,10 @@ import { districtDetails, gameMetrics, lineDetails, networkReach } from '../engi
 import { allTrack, sectionKey } from '../engine/alignment.ts'
 import { getCity } from '../engine/city.ts'
 import { canAfford, HKD, interchangePrice, milestoneValue, milestones, trainPrice, trainRefund, upgradePrice } from '../engine/economy.ts'
-import { activityPopulation, demandDirections } from '../engine/hongKongDemand.ts'
+import { calendarDayType } from '../engine/calendar.ts'
+import { historicalProfile, historicalZone } from '../engine/hkHistory.ts'
+import { activityPopulation, demandDirections, tripPurposes } from '../engine/hongKongDemand.ts'
+import type { TripPurpose } from '../engine/hongKongDemand.ts'
 import { LINE_COLORS, nextStop, stationCapacity, stationPreview, trainLoad } from '../engine/network.ts'
 import { branchStart, waterTrackEnds } from '../engine/planning.ts'
 import type { LineQuote, quoteInsertion } from '../engine/planning.ts'
@@ -628,14 +631,17 @@ export function DistrictPanel({ game, reach, id, back }: {
   game: GameState; reach: ReturnType<typeof networkReach>; id: string; back: () => void
 }) {
   const { t, i18n } = useTranslation()
+  const [purpose, setPurpose] = useState<TripPurpose | ''>('')
   const locale = i18n.resolvedLanguage ?? 'en'
   const city = getCity(game.cityId)
   const details = districtDetails(city, game, id)
   if (!details) return null
   const { district, population, jobs, demand, activity } = details
   if (game.hongKong) {
-    const forecast = demandDirections(id, game)
+    const forecast = demandDirections(id, game, purpose || undefined)
     const area = city.hongKong!.zones.find((zone) => zone.id === id)!
+    const profile = historicalProfile(game)
+    const activities = historicalZone(profile, id)!
     const coverage = reach.active[id]
     const nearby = (point: string) => {
       const district = city.districts.find((entry) => entry.id === point)
@@ -650,12 +656,23 @@ export function DistrictPanel({ game, reach, id, back }: {
         [t('hk.populationDensity'), t('hk.perSquareKm', { value: number(Math.round(population / Math.max(.005, area.areaKm2)), locale) })],
         [t('hk.employmentDensity'), t('hk.perSquareKm', { value: number(Math.round(jobs / Math.max(.005, area.areaKm2)), locale) })],
         [t('hk.departureEstimate'), number(forecast.total, locale)], [t('districtPanel.access'), percent(coverage.fraction, locale)],
-        [t('hk.jobsCoverage'), percent(coverage.jobs, locale)], [t('hk.schoolPlacesEstimate'), number(area.students, locale)],
+        [t('hk.jobsCoverage'), percent(coverage.jobs, locale)], [t('hk.schoolPlacesEstimate'), number(Math.round(activities.students), locale)],
+        [t('hk.childrenEstimate'), number(Math.round(population * profile.age.child), locale)],
+        [t('hk.seniorsEstimate'), number(Math.round(population * profile.age.senior), locale)],
+        [t('hk.plannedCoverage'), percent(reach.planned[id]?.fraction, locale)],
         [t('hk.daytimePopulation'), number(activityPopulation(id, game, 13), locale)],
         [t('hk.nightPopulation'), number(activityPopulation(id, game, 23), locale)]]}/>
       <section className="detail-section">
         <div className="section-heading"><h3>{t('hk.topDestinations')}</h3></div>
-        <Rows entries={forecast.destinations.map(({ id, trips }) => [nearby(id), number(Math.round(trips), locale)])}/>
+        <label className="select-field">{t('hk.tripPurpose')}<select value={purpose} onChange={(event) => setPurpose(event.target.value as TripPurpose | '')}>
+          <option value="">{t('hk.allPurposes')}</option>
+          {tripPurposes.map((item) => <option key={item} value={item}>{t('hk.purposes.' + item)}</option>)}
+        </select></label>
+        <p className="small-hint">{t('hk.odEstimate')} · {t('calendar.' + calendarDayType(game, true))}</p>
+        <Rows entries={forecast.destinations.map(({ id, trips, mode, cost }) => [nearby(id),
+          <>{number(Math.round(trips), locale)}{mode && cost !== undefined && <small className="small-hint">
+            {' · ' + t('calendar.mode.' + mode) + ' · ' + t('common.minutes', { value: number(cost, locale, 1) })}
+          </small>}</>])}/>
       </section>
     </div>
   }
