@@ -77,7 +77,8 @@ function forecast(game: GameState, line: Line, route: ServiceRoute): RouteForeca
   const cached = values.get(route)
   if (cached) return cached
   const ids = new Set(route.stops)
-  const access = getDistrictAccess(getCity(game.cityId), game.stations.filter((station) => ids.has(station.id)))
+  const stations = game.stations.filter((station) => ids.has(station.id))
+  const access = getDistrictAccess(getCity(game.cityId), stations)
   const elapsed = [0], distances = [0], crossing = [0]
   for (const section of route.track) {
     elapsed.push(elapsed.at(-1)! + trackProfile(section, TRAIN_SPEED, 1).duration + DWELL)
@@ -91,7 +92,7 @@ function forecast(game: GameState, line: Line, route: ServiceRoute): RouteForeca
     const km = wraps ? distances.at(-1)! - direct : direct
     return fareCents(policy, { km, harbour: (wraps ? crossing.at(-1)! - crossings : crossings) > 0, lines: { [line.id]: km } }, rider) / 100
   } : legacy
-  const demand = forecastRouteDemand(game, access, route.stops, elapsed, price, 8, route.circular ? elapsed.at(-1) : 0)
+  const demand = forecastRouteDemand(game, access, route.stops, elapsed, price, 8, route.circular ? elapsed.at(-1) : 0, stations)
   const result = { demand, km: distances.at(-1)! }
   values.set(route, result)
   forecasts.set(line.track, { stations: game.stations, key, values })

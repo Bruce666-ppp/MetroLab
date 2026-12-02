@@ -44,6 +44,7 @@ export function advanceGame(previous: GameState, minutes: number): GameState {
     districtDemand: { ...previous.districtDemand }, today: { ...previous.today }, lifetime: { ...previous.lifetime },
     milestones: previous.milestones.slice(),
     ...(previous.hongKong ? { hongKong: structuredClone(previous.hongKong) } : {}),
+    ...(previous.borderNetwork ? { borderNetwork: structuredClone(previous.borderNetwork) } : {}),
   }
   let access: Record<string, DistrictAccess> | undefined
   let trackLength: number | undefined

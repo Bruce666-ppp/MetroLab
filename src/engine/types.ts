@@ -140,6 +140,7 @@ export interface PassengerGroup {
   fareMeter?: import('./fares.ts').FareMeter
   rider?: import('./fares.ts').FareRider
   experience?: import('./satisfaction.ts').TripExperience
+  borderJourney?: import('./borderAccounts.ts').BorderJourney
   riddenLines?: string[]
   alternative?: AlternativeMode
   origin?: string
@@ -234,6 +235,7 @@ export interface HongKongOperations {
   boardings?: number
   extent?: ServiceExtent
   satisfaction?: import('./satisfaction.ts').SatisfactionBook
+  border?: import('./borderAccounts.ts').BorderReport
 }
 
 export interface ServiceExtent {
@@ -260,6 +262,7 @@ export interface StationActivity {
 export interface GameState {
   fareBook?: import('./fares.ts').FareBook
   projects?: import('./projects.ts').ProjectRecord[]
+  borderNetwork?: import('./borderAccounts.ts').BorderNetwork
   version: number
   cityId: string
   mode: Mode
@@ -308,6 +311,7 @@ export interface OperatingReport {
   lines?: Record<string, LineReport>
   stationTotals?: { entries: number; exits: number; denials: number }
   satisfaction?: import('./satisfaction.ts').SatisfactionBook
+  border?: import('./borderAccounts.ts').BorderReport
 }
 export type LineReport = Pick<LineActivity, 'boarded' | 'fares' | 'expenses' | 'arrivals' | 'departures' | 'peak' | 'load' |
   'energy' | 'crew' | 'vehicleMaintenance' | 'railMaintenance' | 'stationCosts' | 'localArrivals' | 'crossBorderArrivals'>

@@ -1,4 +1,5 @@
 import { sectionAt } from './alignment.ts'
+import { recordBorderBoarding } from './borderAccounts.ts'
 import { calendarYear, TICK } from './calendar.ts'
 import { assignDuty, retireStabledTrains } from './fleetPlanning.ts'
 import { DWELL, nextStop, TRAIN_SPEED, trainLoad } from './network.ts'
@@ -87,6 +88,7 @@ function board(game: GameState, train: Train, stationId: string, headway: number
       remaining.push({ ...group, count: group.count - boarded, ...denial })
     }
     if (!boarded) continue
+    recordBorderBoarding(game, group, boarded, (train.capacity - seats + boarded) / train.capacity)
     trackStationActivity(game, stationId, 'boarded', boarded)
     if (peak) trackStationActivity(game, stationId, 'peakBoarded', boarded)
     if (game.hongKong) {

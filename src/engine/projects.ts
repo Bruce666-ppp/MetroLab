@@ -40,7 +40,8 @@ export interface ProjectRecord {
 
 export function openingBasis({ projects, operatingBook, ...game }: GameState): Omit<GameState, 'projects'> {
   return { ...game, queues: {}, egress: [], blockReleases: {}, carry: {}, districtDemand: {}, stationActivity: {},
-    history: [], trains: game.trains.map((train) => ({ ...train, loads: [] })) }
+    history: [], trains: game.trains.map((train) => ({ ...train, loads: [] })),
+    ...(game.borderNetwork ? { borderNetwork: { waiting: [] } } : {}) }
 }
 
 export function projectCapital(quote: LineQuote, construction: number, fleet: number): ProjectCapital {
@@ -52,8 +53,8 @@ export function projectCapital(quote: LineQuote, construction: number, fleet: nu
   const covers: Record<WorkItem, number> = {
     atGrade: Math.round(out.atGrade * .87), elevated: Math.round(out.elevated * .87), underground: Math.round(out.underground * .87),
     deep: Math.round(out.deep), mountain: Math.round(out.mountain), water: Math.round(out.water), portal: Math.round(out.portal),
-    station: quote.stationsCost, interchange: quote.interchangeCost, turnout: out.turnout,
-    signals, power, border: 0, other: 0, vehicles: fleet,
+    station: quote.stationsCost - quote.borderCost, interchange: quote.interchangeCost, turnout: out.turnout,
+    signals, power, border: quote.borderCost, other: 0, vehicles: fleet,
   }
   covers.other = construction + fleet - Object.values(covers).reduce((sum, cost) => sum + cost, 0)
   return { covers, construction, fleet, total: construction + fleet, km: quote.length / 100, reusedKm: quote.reusedLength / 100,

@@ -1,4 +1,6 @@
 import { alignThrough, alignTrack, allTrack, headAnchor, legacyRestricted, openEndOf, sectionKey, tailAnchor, trackHits } from './alignment.ts'
+import { borderWalk } from './borderDemand.ts'
+import { borderGateways } from './borderHistory.ts'
 import { getCity } from './city.ts'
 import { canAfford, HKD, interchangePrice, measurePieces, trackMethods, trackUpkeepMinute } from './economy.ts'
 import { engineerAlignment } from './engineeringSurvey.ts'
@@ -437,6 +439,8 @@ function quoteAlignment(game: GameState, design: LineDesign, existing?: Line, st
     !station.interchange && seen.has(station.id) && !existing?.stops.includes(station.id) &&
     game.lines.some((line) => line.id !== existing?.id && lineStationIds(line).includes(station.id))) : []
   const stationsCost = newStations.reduce((sum, station) => sum + station.builtCost, 0)
+  const borderCost = city.hongKong ? newStations.reduce((sum, station) => sum +
+    (borderGateways.some(({ id }) => Number.isFinite(borderWalk(station, id))) ? Math.round(station.builtCost * .04) : 0), 0) : 0
   const interchangeCost = city.hongKong ? 0 : interchanges.length * interchangePrice(game)
   const cost = infrastructure.track + stationsCost + interchangeCost
   if (!canAfford(game, cost)) invalid('funds')
@@ -454,7 +458,7 @@ function quoteAlignment(game: GameState, design: LineDesign, existing?: Line, st
     newStations.length * (travel ? HKD.stationMinute : HKD.idleStationMinute) + (travel ? interchanges.length * 36 : 0)))
   const restrictions = rows.flatMap(({ section }) => trackCurves(section.pieces).filter(({ radius }) => radius < ENGINEERING.restrictedRadius)
     .map((curve) => ({ ...curve, from: section.from, to: section.to })))
-  return { rows, newStations, interchanges, cost, infrastructure, stationsCost, interchangeCost, reusedLength, operatingHourly, restrictions, marineLength, issues,
+  return { rows, newStations, interchanges, cost, infrastructure, stationsCost, borderCost, interchangeCost, reusedLength, operatingHourly, restrictions, marineLength, issues,
     remaining: game.funds - cost,
     radius, totalRadius: allRadii.length ? Math.min(...allRadii) : null,
     length, limit: Math.min(ENGINEERING.designSpeedKmh, ...curvedSpeeds, ...methodSpeeds), travel,
@@ -479,7 +483,7 @@ export function branchLocation(game: GameState, line: Line, junction: string): T
 export function quoteBranch(game: GameState, line: Line | undefined, design: LineDesign, location?: TurnoutLocation,
   branchId?: string, guide?: { id: string; point: Point }): LineQuote {
   const empty = (error: PlanningError): LineQuote => ({
-    rows: [], newStations: [], interchanges: [], cost: 0, stationsCost: 0, stationMoveCost: 0, interchangeCost: 0, length: 0, demolition: 0, issues: [],
+    rows: [], newStations: [], interchanges: [], cost: 0, stationsCost: 0, borderCost: 0, stationMoveCost: 0, interchangeCost: 0, length: 0, demolition: 0, issues: [],
     infrastructure: { underground: 0, elevated: 0, atGrade: 0, terrain: 0, water: 0, track: 0, deep: 0, mountain: 0, portal: 0, turnout: 0 },
     reusedLength: 0, operatingHourly: 0, restrictions: [], marineLength: 0, remaining: game.funds, radius: null, totalRadius: null,
     limit: ENGINEERING.designSpeedKmh, travel: 0, legacy: false, error,

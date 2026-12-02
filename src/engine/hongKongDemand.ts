@@ -1,4 +1,5 @@
 import { calendarDayType, LEGACY_EPOCH } from './calendar.ts'
+import { borderRouteMarket, generateBorderDemand } from './borderDemand.ts'
 import type { DayType } from './calendar.ts'
 import { minuteOfDay } from './city.ts'
 import { post } from './economy.ts'
@@ -13,7 +14,7 @@ import { makeRoutingNetwork, routesFrom } from './routing.ts'
 import type { Journey } from './routing.ts'
 import { fareValue, railProbability, riderMix, startExperience } from './satisfaction.ts'
 import { alternateModes } from './types.ts'
-import type { AlternativeMode, GameState, PassengerGroup } from './types.ts'
+import type { AlternativeMode, GameState, PassengerGroup, Station } from './types.ts'
 
 // TD TCS 2022, table 3.4. Trips with both endpoints in the scenario's two subregions.
 export const TCS_WEEKDAY = [1_909_000, 2_393_000, 1_970_000] as const
@@ -91,7 +92,7 @@ const pairs: TripPair[] = zones.flatMap((origin, i) => zones.map((target, j) => 
       zone.gateway || zone.center.x > 720 && zone.center.x < 1120 && zone.center.y < 740) }
 }))
 
-const controls = [...TCS_WEEKDAY, 1_350_000, 480_000, 0, 105_000]
+const controls = [...TCS_WEEKDAY, 1_350_000, 480_000, 0, 13_000]
 let referenceSums: number[][] | undefined
 function weightsFor(profile: HistoricalProfile) {
   const activity = profile.zones.concat(profile.gateway)
@@ -234,7 +235,7 @@ export interface RouteDemand {
 // This forecast can be computed before any vehicles or actual station queues exist.
 export function forecastRouteDemand(clock: DemandClock, access: Record<string, DistrictAccess>, stops: readonly string[],
   elapsed: readonly number[], fare: number | ((from: number, to: number, wraps: boolean, rider: FareRider) => number),
-  headway: number, loopMinutes = 0): Record<DemandWindow, RouteDemand> {
+  headway: number, loopMinutes = 0, stations?: Station[]): Record<DemandWindow, RouteDemand> {
   const hours = [8, 13, 18, 22, 14]
   const profile = historicalProfile(clock), gravity = gravityFor(profile)
   const stopIndex = new Map(stops.map((id, index) => [id, index]))
@@ -247,11 +248,34 @@ export function forecastRouteDemand(clock: DemandClock, access: Record<string, D
   })
   const values = Object.fromEntries(fareRiders.map((rider) => [rider, fareValue(clock, rider)])) as Record<FareRider, number>
   const tariffs = new Map<string, number>()
+  const priceOf = (a: number, b: number, wraps: boolean, rider: FareRider) => {
+    const key = a + ':' + b + ':' + rider
+    let price = tariffs.get(key)
+    if (price === undefined) {
+      price = typeof fare === 'number' ? fare : fare(a, b, wraps, rider)
+      tariffs.set(key, price)
+    }
+    return price
+  }
   return Object.fromEntries(demandWindows.map((period, band) => {
     const rates = hourWeights(hours[band], period === 'weekend' ? 'weekend' : 'weekday')
     const alternatives = alternativesFor(clock, profile, period === 'morning' || period === 'evening')
     const forward = new Float64Array(stops.length + 1), reverse = new Float64Array(stops.length + 1)
     let trips = 0, revenue = 0
+    const addTrips = (from: number, to: number, wraps: boolean, hourly: number) => {
+      trips += hourly
+      const low = Math.min(from, to), high = Math.max(from, to)
+      const segment = (from < to) !== wraps ? forward : reverse
+      if (wraps) {
+        segment[0] += hourly
+        segment[low] -= hourly
+        segment[high] += hourly
+        segment[stops.length] -= hourly
+      } else {
+        segment[low] += hourly
+        segment[high] -= hourly
+      }
+    }
     for (const origin of markets) for (const target of markets) {
       const pair = origin.zone * count + target.zone, incoming = target.zone * count + origin.zone
       for (const from of origin.stations) for (const to of target.stations) {
@@ -265,12 +289,7 @@ export function forecastRouteDemand(clock: DemandClock, access: Record<string, D
           const back = gravity[i][incoming] * rates[i][1] * from.shares[field] * to.shares[0]
           if (!out && !back) continue
           for (const [rider, share] of riderMix(id)) {
-            const key = from.index + ':' + to.index + ':' + rider
-            let price = tariffs.get(key)
-            if (price === undefined) {
-              price = typeof fare === 'number' ? fare : fare(from.index, to.index, wraps, rider)
-              tariffs.set(key, price)
-            }
+            const price = priceOf(from.index, to.index, wraps, rider)
             const competitor = alternatives[pair][rider].cost
             const riders = share * (out * railProbability(journey + from.minutes[0] + to.minutes[field], price, values[rider], competitor) +
               back * railProbability(journey + from.minutes[field] + to.minutes[0], price, values[rider], competitor))
@@ -278,20 +297,12 @@ export function forecastRouteDemand(clock: DemandClock, access: Record<string, D
             revenue += riders * price * (MINUTES_PER_HOUR / INTERVAL)
           }
         }
-        const hourly = passengers * (MINUTES_PER_HOUR / INTERVAL)
-        trips += hourly
-        const low = Math.min(from.index, to.index), high = Math.max(from.index, to.index)
-        const segment = (from.index < to.index) !== wraps ? forward : reverse
-        if (wraps) {
-          segment[0] += hourly
-          segment[low] -= hourly
-          segment[high] += hourly
-          segment[stops.length] -= hourly
-        } else {
-          segment[low] += hourly
-          segment[high] -= hourly
-        }
+        addTrips(from.index, to.index, wraps, passengers * (MINUTES_PER_HOUR / INTERVAL))
       }
+    }
+    if (stations) for (const flow of borderRouteMarket(clock, hours[band], stops, elapsed, headway, loopMinutes, priceOf, stations, access)) {
+      addTrips(flow.from, flow.to, flow.wraps, flow.trips)
+      revenue += flow.fares
     }
     const busiest = (segments: Float64Array) => {
       let peak = 0, running = 0
@@ -495,6 +506,7 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
     game.districtDemand[zones[i].id] = leaving
   }
   for (const group of newQueue.values()) admit(game, group.legs[0].board, group)
+  generateBorderDemand(game, access, getPath, admit)
 }
 
 type Alternatives = Record<FareRider, ReturnType<typeof alternative>>

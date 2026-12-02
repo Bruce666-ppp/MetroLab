@@ -29,6 +29,8 @@ function applySample(game: GameState, sample: Sample) {
     ...(source.blockReleases ? { blockReleases: Object.fromEntries(Object.entries(source.blockReleases)
       .filter(([, time]) => time > source.minute).map(([id, time]) => [id, time + shift])) } : {}),
     queues: Object.fromEntries(Object.entries(source.queues).map(([id, groups]) => [id, groups.map(redate)])),
+    ...(source.borderNetwork ? { borderNetwork: { waiting: source.borderNetwork.waiting.map((group) =>
+      ({ ...group, readyAt: group.readyAt + shift, requestedAt: group.requestedAt + shift })) } } : {}),
     egress: source.egress.map(redate), lines: game.lines.map((line, i) => ({
       ...line, releaseAt: source.lines[i].releaseAt + shift,
       ...(source.lines[i].routeReleases ? { routeReleases: Object.fromEntries(Object.entries(source.lines[i].routeReleases!)

@@ -1,4 +1,5 @@
 import { activityOf, isWeekend, minuteOfDay, populationOf } from './city.ts'
+import { finishBorderJourney } from './borderDemand.ts'
 import { FARE, lineActivity, post } from './economy.ts'
 import { fareForMeter, moneyRound } from './fares.ts'
 import { clamp, distance } from './geometry.ts'
@@ -45,6 +46,7 @@ export function trackStationActivity(game: GameState, id: string, activity: Acti
 export function abandonTrip(game: GameState, group: PassengerGroup, count = group.count) {
   if (!count) return
   retainAlternative(game, count, group.alternative, group.origin)
+  finishBorderJourney(game, group, count)
   recordSatisfaction(game, group, 0, count, false)
 }
 
@@ -160,10 +162,15 @@ export function processPassengers(game: GameState) {
     game.today.fares = moneyRound(game.today.fares + fare)
     game.lifetime.fares = moneyRound(game.lifetime.fares + fare)
     post(game, 'arrived', group.count)
+    finishBorderJourney(game, group, group.count, fare)
     const destinationLine = group.riddenLines?.at(-1) ?? group.tickets?.at(-1)?.lineId
     if (destinationLine) {
       const stats = lineActivity(game, destinationLine)
-      if (stats) stats.arrivals = (stats.arrivals ?? 0) + group.count
+      if (stats) {
+        stats.arrivals = (stats.arrivals ?? 0) + group.count
+        const kind = group.borderJourney ? 'crossBorderArrivals' : 'localArrivals'
+        stats[kind] = (stats[kind] ?? 0) + group.count
+      }
     }
     post(game, 'travelMinutes', travelTime * group.count)
     const score = recordSatisfaction(game, group, fare / group.count, group.count, true)

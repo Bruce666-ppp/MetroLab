@@ -74,6 +74,7 @@ export interface SatisfactionBook {
   lines: Record<string, SatisfactionSlice>
   districts: Record<string, SatisfactionSlice>
   riders: Partial<Record<FareRider, SatisfactionSlice>>
+  border?: SatisfactionSlice
 }
 const blankSlice = (): SatisfactionSlice => ({ count: 0, score: 0, factors: satisfactionFactors.map(() => 0), minutesSaved: 0 })
 const blankBook = (): SatisfactionBook => ({ network: blankSlice(), lines: {}, districts: {}, riders: {} })
@@ -107,6 +108,7 @@ export function recordSatisfaction(game: GameState, group: PassengerGroup, fare:
   const score = values.reduce((sum, value, i) => sum + value * weights[i], 0)
   const book = operations.satisfaction ??= blankBook()
   const slices = [book.network, book.riders[rider] ??= blankSlice()]
+  if (group.borderJourney) slices.push(book.border ??= blankSlice())
   if (group.origin) slices.push(book.districts[group.origin] ??= blankSlice())
   for (const line of group.riddenLines ?? group.legs.slice(0, 1).map((leg) => leg.lineId)) {
     slices.push(book.lines[line] ??= blankSlice())
@@ -138,5 +140,6 @@ export function satisfactionBook(first?: SatisfactionBook, second?: Satisfaction
     return result
   }
   return { network: sum(first?.network, second?.network), lines: merge(first?.lines, second?.lines),
-    districts: merge(first?.districts, second?.districts), riders: merge(first?.riders, second?.riders) } as SatisfactionBook
+    districts: merge(first?.districts, second?.districts), riders: merge(first?.riders, second?.riders),
+    ...(first?.border || second?.border ? { border: sum(first?.border, second?.border) } : {}) } as SatisfactionBook
 }

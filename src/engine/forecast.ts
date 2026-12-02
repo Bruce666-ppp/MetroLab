@@ -1,4 +1,5 @@
 import { applyAction } from './actions.ts'
+import { borderTotals } from './borderAccounts.ts'
 import { borderProfile } from './borderHistory.ts'
 import type { Action } from './actions.ts'
 import { addCalendarMonths, calendarDayType, DAY, TICK } from './calendar.ts'
@@ -81,6 +82,7 @@ function prepareDay(source: GameState, minute: number) {
   const game = structuredClone(source)
   game.minute = minute
   game.queues = {}
+  delete game.borderNetwork
   game.egress = []
   game.carry = {}
   game.blockReleases = {}
@@ -143,6 +145,7 @@ export async function forecastOperations(game: GameState, months: ForecastMonths
     const { total } = result
     account(total, report.totals, days)
     total.trips += report.totals.arrived * days
+    total.crossBorderTrips += borderTotals(report.border).rail * days
     total.boardings += report.boardings * days
     total.peak += Object.values(report.lines ?? {}).reduce((sum, row) => sum + (row.peak ?? 0), 0) * days
     result.transfers += report.totals.transfers * days

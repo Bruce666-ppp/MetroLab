@@ -125,7 +125,7 @@ export function historicalProfile(clock: Clock): HistoricalProfile {
   })
   const expressBoundary = label >= '2018-09-23'
   const disney = label >= '2005-09-12' ? 1 : 0
-  const boundary = borderClosed ? .035 : expressBoundary ? 1 : .44
+  const boundary = !expressBoundary ? 0 : borderClosed ? .035 : 1
   const gateway = gateways.map(({ id, council }): HistoricalActivity => {
     if (id === 'airport') return { residents: 0, jobs: airportWest ? 16000 : 0,
       students: 0, shops: 0, health: 0, leisure: 0, visitors: airportWest ? 36000 : 0 }

@@ -1,4 +1,5 @@
 import { calendarDate, DAY, dateKey } from './calendar.ts'
+import { addBorderReport } from './borderAccounts.ts'
 import { blankTotals } from './economy.ts'
 import { observeProjects } from './projects.ts'
 import { satisfactionBook } from './satisfaction.ts'
@@ -71,12 +72,14 @@ export function dayReport(game: GameState, end = game.minute): OperatingReport {
     boardings: operations?.boardings ?? 0,
     lines: Object.fromEntries(lineRows), stationTotals,
     ...(operations?.satisfaction ? { satisfaction: operations.satisfaction } : {}),
+    ...(operations?.border ? { border: operations.border } : {}),
     ...(operations?.extent ? { extent: { ...operations.extent } } : {}),
     poorlyServed: Object.values(operations?.poorlyServed ?? {}).reduce((sum, value) => sum + value, 0) }
 }
 
 export function combineReports(first: OperatingReport, second: OperatingReport): OperatingReport {
   const satisfaction = satisfactionBook(first.satisfaction, second.satisfaction)
+  const border = addBorderReport(first.border, second.border)
   return { from: first.from, to: second.to,
     totals: Object.fromEntries((Object.keys(blankTotals()) as (keyof Totals)[])
       .map((key) => [key, (first.totals[key] ?? 0) + (second.totals[key] ?? 0)])) as unknown as Totals,
@@ -86,6 +89,7 @@ export function combineReports(first: OperatingReport, second: OperatingReport):
     alternatives: { ...emptyModes(), ...counts(first.alternatives, second.alternatives, 1) },
     lines: lineAccounts(first.lines, second.lines, 1), stationTotals: stationAccounts(first.stationTotals, second.stationTotals, 1),
     ...(satisfaction ? { satisfaction } : {}),
+    ...(border ? { border } : {}),
     ...(first.extent || second.extent ? { extent: {
       population: second.extent?.population ?? first.extent!.population,
       coveredPopulation: Math.max(first.extent?.coveredPopulation ?? 0, second.extent?.coveredPopulation ?? 0),
@@ -98,6 +102,7 @@ export function combineReports(first: OperatingReport, second: OperatingReport):
 
 export function reportDifference(before: OperatingReport, after: OperatingReport): OperatingReport {
   const satisfaction = after.satisfaction && satisfactionBook(after.satisfaction, before.satisfaction, -1)
+  const border = after.border && addBorderReport(after.border, before.border, -1)
   return { from: before.to, to: after.to, totals: totalsBetween(before.totals, after.totals),
     lineBoardings: counts(after.lineBoardings, before.lineBoardings, -1),
     stationBoardings: counts(after.stationBoardings, before.stationBoardings, -1),
@@ -105,6 +110,7 @@ export function reportDifference(before: OperatingReport, after: OperatingReport
     alternatives: { ...emptyModes(), ...counts(after.alternatives, before.alternatives, -1) },
     lines: lineAccounts(after.lines, before.lines, -1), stationTotals: stationAccounts(after.stationTotals, before.stationTotals, -1),
     ...(satisfaction ? { satisfaction } : {}),
+    ...(border ? { border } : {}),
     ...(after.extent ? { extent: after.extent } : {}),
     waitMinutes: after.waitMinutes - before.waitMinutes, boardings: after.boardings - before.boardings,
     poorlyServed: after.poorlyServed - before.poorlyServed, estimatedDays: after.estimatedDays - before.estimatedDays }
