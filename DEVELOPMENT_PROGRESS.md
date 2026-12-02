@@ -47,4 +47,6 @@ Use [the implementation checklist](IMPLEMENTATION_CHECKLIST.md) to resume from t
 - The Hong Kong demand model now compares each rider group's generalized rail cost with alternatives. The reports use observed journey outcome, waits, crowding, fare and the other satisfaction factors. Days and period totals store their sample sizes.
 - The fare preview runs both policies in an independent worker, sampling representative calendar days. The snapshot test confirms the forecast modifies zero parts of the source game state.
 - Targeted checks cover historic purchasing power, fare sensitivity, transfer meters, report rollover and localized save round-trips. Cross-border markets and the construction forecast follow in separate checkpoints.
+- Construction review runs the same validated command in an isolated forecast, records the marine premium and opening fleet, and separates project cash flow from operating net. One, three, twelve and sixty months are available. The first month uses exact calendar endpoints and records representative days when fast-forward replays them.
+- The targeted construction and operating checks passed 19 tests. These included capital reconciliation, a working harbour service projection, exact month-end capture and save round-trip. Browser and release checks remain pending.
 

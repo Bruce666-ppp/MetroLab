@@ -259,6 +259,7 @@ export interface StationActivity {
 
 export interface GameState {
   fareBook?: import('./fares.ts').FareBook
+  projects?: import('./projects.ts').ProjectRecord[]
   version: number
   cityId: string
   mode: Mode

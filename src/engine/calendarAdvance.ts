@@ -1,6 +1,7 @@
 import { addCalendarMonths, calendarDayType, DAY } from './calendar.ts'
 import { historicalProfile } from './hkHistory.ts'
 import { demandWindows } from './hongKongDemand.ts'
+import { nextProjectClose } from './projects.ts'
 import { combineReports, dayReport, emptyReport, rememberDay, reportDifference, totalsBetween } from './reports.ts'
 import { advanceGame } from './simulation.ts'
 import type { GameState, OperatingReport, PassengerGroup, Totals } from './types.ts'
@@ -60,6 +61,7 @@ function applySample(game: GameState, sample: Sample) {
 
 function sampleKey(game: GameState) {
   const tomorrow = { ...game, minute: game.minute + DAY }
+  if (nextProjectClose(game) < tomorrow.minute) return
   const profile = historicalProfile(game).key
   const works = workSignature(game)
   if (historicalProfile(tomorrow).key !== profile || workSignature(tomorrow) !== works) return

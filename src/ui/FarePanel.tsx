@@ -17,7 +17,7 @@ export function FarePanel({ game, apply, onPreview }: { game: GameState; apply: 
   const suggested = defaultFarePolicy(game)
   const [draft, setDraft] = useState<FarePolicy>(() => current ?? suggested)
   const [open, setOpen] = useState(false)
-  const [request, setRequest] = useState<ForecastRequest>()
+  const [request, setRequest] = useState<Extract<ForecastRequest, { kind: 'forecastFare' }>>()
   const valid = validFarePolicy(draft)
   const changed = JSON.stringify(current) !== JSON.stringify(draft)
   const money = (cents: number) => t('fare.hkd', { value: number(cents / 100, locale, 2) })

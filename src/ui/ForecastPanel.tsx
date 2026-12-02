@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { FareComparison, OperatingForecast } from '../engine/forecast.ts'
+import type { OperatingForecast } from '../engine/forecast.ts'
 import type { SimulationRequest, SimulationResponse } from '../engine/simulationMessages.ts'
 import type { GameState } from '../engine/types.ts'
 import { Dialog } from './Dialogs.tsx'
 import { dateLabel, gameMoney, number, percent } from './format.ts'
 
-export type ForecastRequest = Extract<SimulationRequest, { kind: 'forecastFare' }>
+export type ForecastRequest = Extract<SimulationRequest, { kind: 'forecastFare' | 'forecastProject' | 'forecastOpening' }>
+type ForecastDone = Extract<SimulationResponse, { kind: 'fareForecastDone' | 'forecastProjectDone' | 'forecastOpeningDone' }>
 export function useForecast(request: ForecastRequest) {
   const [fraction, setFraction] = useState(0)
-  const [data, setData] = useState<FareComparison>()
+  const [data, setData] = useState<ForecastDone>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     if (typeof Worker !== 'function') { setFailed(true); return }
@@ -18,7 +19,9 @@ export function useForecast(request: ForecastRequest) {
     worker.onmessage = ({ data: reply }: MessageEvent<SimulationResponse>) => {
       if (reply === 'ready') worker.postMessage(request)
       else if (reply.kind === 'forecastProgress') setFraction(reply.fraction)
-      else if (reply.kind === 'fareForecastDone') { setData(reply.comparison); worker.terminate() }
+      else if (reply.kind === 'fareForecastDone' || reply.kind === 'forecastProjectDone' || reply.kind === 'forecastOpeningDone') {
+        setData(reply); worker.terminate()
+      }
       else if (reply.kind === 'forecastError') { setFailed(true); worker.terminate() }
     }
     return () => worker.terminate()
@@ -34,10 +37,13 @@ export function ForecastProgress({ fraction, failed }: { fraction: number; faile
   </div>
 }
 
-export function FareForecastDialog({ request, close, apply }: { request: ForecastRequest; close: () => void; apply: () => boolean }) {
+export function FareForecastDialog({ request, close, apply }: {
+  request: Extract<ForecastRequest, { kind: 'forecastFare' }>; close: () => void; apply: () => boolean
+}) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage ?? 'en'
-  const { fraction, data, failed } = useForecast(request)
+  const { fraction, data: done, failed } = useForecast(request)
+  const data = done?.kind === 'fareForecastDone' ? done.comparison : undefined
   const money = (value: number) => gameMoney(request.game, value, locale, false)
   const fare = (report: OperatingForecast) => report.total.trips ?
     t('fare.hkd', { value: number(report.total.fares / report.total.trips, locale, 2) }) : '—'

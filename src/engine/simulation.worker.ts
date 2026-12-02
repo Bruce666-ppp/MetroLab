@@ -1,18 +1,29 @@
 import { advanceGame } from './simulation.ts'
 import { runCalendarAdvance } from './calendarAdvance.ts'
-import { forecastFare } from './forecast.ts'
+import { forecastConstruction, forecastFare, forecastOpening } from './forecast.ts'
 import { clockSnapshot } from './simulationMessages.ts'
 import type { SimulationRequest, SimulationResponse } from './simulationMessages.ts'
 import type { GameState } from './types.ts'
 
 let game: GameState | undefined
 const send = (message: SimulationResponse) => self.postMessage(message)
+const progress = (fraction: number) => send({ kind: 'forecastProgress', fraction })
+const failed = () => send({ kind: 'forecastError' })
 self.addEventListener('message', (event: MessageEvent<SimulationRequest>) => {
   const request = event.data
   if ('kind' in request && request.kind === 'forecastFare') {
-    void forecastFare(request.game, request.policy, (fraction) => send({ kind: 'forecastProgress', fraction }))
-      .then((comparison) => send(comparison ? { kind: 'fareForecastDone', comparison } : { kind: 'forecastError' }),
-        () => send({ kind: 'forecastError' }))
+    void forecastFare(request.game, request.policy, progress)
+      .then((comparison) => send(comparison ? { kind: 'fareForecastDone', comparison } : { kind: 'forecastError' }), failed)
+    return
+  }
+  if ('kind' in request && request.kind === 'forecastProject') {
+    void forecastConstruction(request.game, request.action, request.months, progress)
+      .then((forecast) => send(forecast ? { kind: 'forecastProjectDone', forecast } : { kind: 'forecastError' }), failed)
+    return
+  }
+  if ('kind' in request && request.kind === 'forecastOpening') {
+    void forecastOpening(request.game, request.project, progress)
+      .then((prediction) => send({ kind: 'forecastOpeningDone', prediction }), failed)
     return
   }
   if ('kind' in request) {

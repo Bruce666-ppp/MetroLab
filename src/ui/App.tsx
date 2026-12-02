@@ -31,6 +31,12 @@ import { AdvanceDialog, AdvanceReportDialog, CalendarReports } from './CalendarP
 import { Footer, Header, Indicators, ModeMenu, Tools } from './Chrome.tsx'
 import { ConfirmDialog, HelpDialog, SettingsDialog } from './Dialogs.tsx'
 import { FarePanel } from './FarePanel.tsx'
+import { ConstructionForecastDialog, OpeningForecast, ProjectHistory, ProjectReportDialog } from './ProjectPanel.tsx'
+import type { OpeningRequest } from './ProjectPanel.tsx'
+import type { ForecastRequest } from './ForecastPanel.tsx'
+import type { ConstructionAction } from '../engine/forecast.ts'
+import type { ProjectPrediction } from '../engine/projects.ts'
+import { openingBasis } from '../engine/projects.ts'
 import { SatisfactionPanel } from './SatisfactionPanel.tsx'
 import { gameMoney, lineLabel, number, stationLabel } from './format.ts'
 import { PerformancePanel } from './PerformancePanel.tsx'
@@ -71,6 +77,10 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   const [notice, setNotice] = useState<Notice>()
   const [advancing, setAdvancing] = useState<CalendarProgress>()
   const [reportOpen, showReport] = useState(false)
+  const [constructionReview, setConstructionReview] = useState<Extract<ForecastRequest, { kind: 'forecastProject' }>>()
+  const [projectReport, setProjectReport] = useState<string>()
+  const [openingForecasts, queueOpeningForecast] = useState<{ session: number; request: OpeningRequest }[]>([])
+  const cachedConstruction = useRef<{ design: LineDraft; game: GameState; prediction: ProjectPrediction }>(undefined)
   const advanceRun = useRef<{ cancel: () => void }>(undefined)
   const [draft, setDraft] = useState<LineDraft>()
   const [focusPoint, setFocusPoint] = useState<MapTarget['point']>()
@@ -316,7 +326,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     setSpeed(rate)
   }
 
-  function action(command: Action, message?: string) {
+  function action(command: Action, message?: string, prediction?: ProjectPrediction) {
     if (advanceRun.current) return
     if (!playing) return undefined
     const previous = current.current
@@ -333,6 +343,18 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     pausedRedo.current = []
     setUndoSize(pausedUndo.current.length)
     setRedoSize(0)
+    if (result.projectId) {
+      const project = result.game.projects?.find((entry) => entry.id === result.projectId)
+      if (project) {
+        if (prediction) project.forecast = prediction
+        else if (result.game.lines.some((line) => line.id === project.lineId && line.stops.length > 1)) {
+          const basis = openingBasis(result.game)
+          project.forecastBasis = basis
+          const request: OpeningRequest = { kind: 'forecastOpening', project, game: basis }
+          queueOpeningForecast((queue) => [...queue.filter((job) => job.session === session), { session, request }])
+        }
+      }
+    }
     replaceGame(result.game)
     if (result.procurement) setNotice({ key: 'operations.commissioned', procurement: result.procurement })
     else if (message) setNotice({ key: message })
@@ -657,19 +679,36 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     editDraft({ ...active, method, stationMethods, methods: { ...active.methods, [sectionKey(before, last)]: method } })
   }
 
-  function commitLine() {
+  function constructionAction(): ConstructionAction | undefined {
     const editing = draftCurrent.current
     if (!editing) return
-    if (!isReview(editing)) { finishDrawing(); return }
+    if (!isReview(editing)) return
     if (activeGaps(current.current, editing).length || quoteDraft(current.current, editing).error) return
     if (((!current.current.hongKong || editing.branch) && editing.pending.length) || editing.control || editing.relocatingTurnout) {
       setNotice({ key: editing.control ? 'engineering.moveControl' : 'engineering.finishControl', error: true })
       return
     }
     if (editing.branch && (!editing.id || !editing.turnout)) return
-    const result = editing.branch ?
-      action({ type: 'saveBranch', id: editing.id!, branchId: editing.branchId, location: editing.turnout!, design: editing }, 'topology.branchBuilt') :
-      action({ type: 'saveLine', id: editing.id, design: draftDesign(current.current, editing) }, 'notice.lineBuilt')
+    return editing.branch ? { type: 'saveBranch', id: editing.id!, branchId: editing.branchId, location: editing.turnout!, design: editing } :
+      { type: 'saveLine', id: editing.id, design: draftDesign(current.current, editing) }
+  }
+
+  function previewConstruction() {
+    const action = constructionAction()
+    if (!action) return
+    setRate(0)
+    setConstructionReview({ kind: 'forecastProject', game: current.current, action, months: 1 })
+  }
+
+  function commitLine() {
+    const editing = draftCurrent.current
+    if (!editing) return
+    if (!isReview(editing)) { finishDrawing(); return }
+    const command = constructionAction()
+    if (!command) return
+    const cached = cachedConstruction.current
+    const prediction = cached?.design === editing && cached.game === current.current ? cached.prediction : undefined
+    const result = action(command, command.type === 'saveBranch' ? 'topology.branchBuilt' : 'notice.lineBuilt', prediction)
     if (result?.id) {
       resetDraft()
       setTool('select')
@@ -849,6 +888,10 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     setConnection(emptyConnection)
     setKeepLine('')
     replaceGame(next)
+    setConstructionReview(undefined)
+    setProjectReport(undefined)
+    queueOpeningForecast(active ? (next.projects ?? []).flatMap((project) => project.forecastBasis && !project.forecast ?
+      [{ session: session + 1, request: { kind: 'forecastOpening' as const, project, game: project.forecastBasis } }] : []) : [])
     setSession((value) => value + 1)
   }
 
@@ -950,6 +993,9 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   const showDraft = draft && draftQuote && (tool === 'line' || tool === 'modify' || tool === 'select' && !selection)
   const draftHistory = draft && (tool === 'line' || tool === 'modify')
   const hint = tool === 'station' ? 'buildHint' : tool === 'move' ? 'moveHint' : 'lineHint'
+  const completedProject = game.projects?.find((item) => item.id === projectReport)
+  const opening = openingForecasts.find((job) => job.session === session)
+  const openingRequest = opening?.request
 
   return <div className="app-shell">
     <Header game={game} playing={playing} language={settings.language} change={changeLanguage}
@@ -1011,7 +1057,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
         <div className="inspector-body">
           {tab === 'analytics' && showTabs ? <><AnalyticsPanel game={game} metrics={metrics}/>
               {playing && game.hongKong && <><FarePanel game={game} apply={(command) => !!action(command)} onPreview={() => setRate(0)}/>
-                <SatisfactionPanel game={game} focus={satisfactionFocus}/></>}
+                <SatisfactionPanel game={game} focus={satisfactionFocus}/><ProjectHistory game={game} open={setProjectReport}/></>}
               <CalendarReports game={game} openLast={() => showReport(true)} focus={(point) => setFocusPoint({ ...point })}/></>
             : tool === 'connect' ? <ThroughPanel game={game} value={connection} keep={keepLine} change={changeConnection}
               setKeep={setKeepLine} quote={through} physical={physical} submit={submitConnection}/>
@@ -1055,7 +1101,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
               }} cancel={cancel} commit={commitLine} modify={modifyTarget} redraw={() => {
                 const active = draftCurrent.current
                 if (active?.localSection) editDraft(editDraftSection(current.current, active, active.localSection, true))
-              }} removeTrack={removeDraftPart} resume={resumeDrawing} discard={discardDraft}/>
+              }} removeTrack={removeDraftPart} resume={resumeDrawing} discard={discardDraft} forecast={previewConstruction}/>
             : insertion ? <InsertionPanel game={game} available={insertion.available} chosen={insertion.chosen}
               quote={quoteInsertion(game, insertion.point, insertion.chosen)}
               toggle={(id) => setInsertion({ ...insertion, chosen: insertion.chosen.includes(id)
@@ -1067,6 +1113,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
                 changeTool('demolish'); setEditTarget({ type: 'station', id: station.id })
               }}/>
             : line ? <LinePanel key={line.id} game={game} line={line} playing={playing} back={back} station={selectStation}
+              projectHistory={<ProjectHistory game={game} lineId={line.id} open={setProjectReport}/>}
               addStation={() => changeTool('station')}
               editBranch={(branch) => beginLine(line, branch)}
               removeBranch={(branch) => prepareDemolition({ type: 'removeBranch', id: line.id, branchId: branch.id }, t('topology.removeBranch'))}
@@ -1102,6 +1149,25 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     {advancing && <AdvanceDialog game={game} progress={advancing} cancel={stopCalendarAdvance}/>}
     {reportOpen && game.operatingBook?.lastAdvance && <AdvanceReportDialog game={game} report={game.operatingBook.lastAdvance}
       close={() => showReport(false)}/>}
+    {constructionReview && <ConstructionForecastDialog request={constructionReview}
+      close={() => setConstructionReview(undefined)} cache={(prediction) => {
+        if (draftCurrent.current && current.current === constructionReview.game) {
+          cachedConstruction.current = { design: draftCurrent.current, game: constructionReview.game, prediction }
+        }
+      }} build={() => { setConstructionReview(undefined); commitLine() }}/>}
+    {completedProject && <ProjectReportDialog game={game} project={completedProject} close={() => setProjectReport(undefined)}/>}
+    {openingRequest && <OpeningForecast key={openingRequest.project.id} request={openingRequest} complete={(prediction) => {
+      if (advanceRun.current) return
+      const state = current.current
+      queueOpeningForecast((queue) => queue.filter((job) => job !== opening))
+      if (prediction && state.projects?.some((project) => project.id === openingRequest.project.id && !project.forecast)) {
+        replaceGame({ ...state, projects: state.projects.map((project) => {
+          if (project.id !== openingRequest.project.id) return project
+          const { forecastBasis, ...record } = project
+          return { ...record, forecast: prediction }
+        }) })
+      }
+    }}/>}
     {confirmation && <ConfirmDialog title={confirmation.title} body={confirmation.body} destructive={confirmation.destructive} confirmLabel={confirmation.confirmLabel}
       alternative={confirmation.alternative && { label: confirmation.alternative.label, action: () => { setConfirmation(undefined); confirmation.alternative!.action() } }}
       close={() => setConfirmation(undefined)} onConfirm={() => { setConfirmation(undefined); confirmation.action() }}/>}

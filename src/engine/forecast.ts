@@ -1,10 +1,14 @@
 import { applyAction } from './actions.ts'
+import type { Action } from './actions.ts'
 import { addCalendarMonths, calendarDayType, DAY, TICK } from './calendar.ts'
 import { blankTotals } from './economy.ts'
 import { activeFare } from './fares.ts'
 import type { FareMode, FarePolicy } from './fares.ts'
 import { reviewFleet } from './fleetPlanning.ts'
 import { historicalProfile } from './hkHistory.ts'
+import { quoteBranch, quoteLine } from './planning.ts'
+import { captureProject, projectCapital } from './projects.ts'
+import type { ProjectPrediction, ProjectRecord } from './projects.ts'
 import { dayReport, expenseCategories } from './reports.ts'
 import { advanceGame, blankOperations } from './simulation.ts'
 import type { GameState, LineReport, OperatingReport, Totals } from './types.ts'
@@ -45,6 +49,11 @@ export interface OperatingForecast {
   offPeakInterval?: number
 }
 export interface FareComparison { current: OperatingForecast; proposed: OperatingForecast; purchase: number }
+export type ConstructionAction = Extract<Action, { type: 'saveLine' | 'saveBranch' }>
+export interface ConstructionForecast {
+  project: ProjectRecord
+  prediction: ProjectPrediction
+}
 
 const emptyService = (): ServiceForecast => ({
   trips: 0, crossBorderTrips: 0, boardings: 0, peak: 0, fares: 0, expenses: 0, peakLoad: 0, minutesSaved: 0,
@@ -76,6 +85,7 @@ function prepareDay(source: GameState, minute: number) {
   game.blockReleases = {}
   game.hongKong = blankOperations()
   game.operatingBook = undefined
+  game.projects = undefined
   game.stationActivity = {}
   game.districtDemand = {}
   game.today = blankTotals()
@@ -97,8 +107,9 @@ function serviceIntervals(game: GameState) {
     const values = plans.flatMap((plan) => plan.duties.flatMap((duty) => duty.bands[band].interval ?? []))
     return values.length ? values.reduce((total, minutes) => total + minutes, 0) / values.length : undefined
   }
+  const peakInterval = intervals('morning'), offPeakInterval = intervals('midday')
   return { fleet: game.trains.filter((train) => !train.retiring).length, requiredFleet: plans.reduce((total, plan) => total + plan.required, 0),
-    peakInterval: intervals('morning'), offPeakInterval: intervals('midday') }
+    ...(peakInterval === undefined ? {} : { peakInterval }), ...(offPeakInterval === undefined ? {} : { offPeakInterval }) }
 }
 
 function sampleDates(game: GameState, start: number, end: number) {
@@ -171,10 +182,12 @@ export async function forecastOperations(game: GameState, months: ForecastMonths
     time += DAY
   }
   result.utilization = weightedSeats ? weightedPassengers / weightedSeats : 0
-  result.total.satisfaction = experienceAverage(experience.get('network') ?? { count: 0, score: 0 })
+  const networkRating = experienceAverage(experience.get('network') ?? { count: 0, score: 0 })
+  if (networkRating !== undefined) result.total.satisfaction = networkRating
   for (const [id, line] of Object.entries(result.lines)) {
     const rolling = experience.get(id)
-    if (rolling) line.satisfaction = experienceAverage(rolling)
+    const score = rolling && experienceAverage(rolling)
+    if (score !== undefined) line.satisfaction = score
   }
   options.progress?.(time ? 1 : 0)
   return result
@@ -186,4 +199,30 @@ export async function forecastFare(game: GameState, policy: FarePolicy, progress
   const current = await forecastOperations(game, 1, { progress: (fraction) => progress?.(fraction / 2) })
   const proposed = await forecastOperations(change.game, 1, { progress: (fraction) => progress?.(.5 + fraction / 2) })
   return { current, proposed, purchase: change.procurement ?? 0 }
+}
+
+export async function forecastConstruction(game: GameState, command: ConstructionAction, months: ForecastMonths,
+  progress?: (fraction: number) => void): Promise<ConstructionForecast | undefined> {
+  const built = applyAction(game, command)
+  if (!built.game || !built.id) return
+  const line = built.game.lines.find((entry) => entry.id === built.id)!
+  const old = game.lines.find((entry) => entry.id === command.id)
+  const quote = command.type === 'saveBranch' ? quoteBranch(game, old, command.design, command.location, command.branchId) :
+    quoteLine(game, command.design, old)
+  const saved = built.game.projects?.find((entry) => entry.id === built.projectId)
+  const project = saved ?? captureProject(built.game, line, quote, built.procurement ?? 0)
+  const opening = prepareDay(built.game, project.opens)
+  if (project.opens > game.minute) {
+    project.capital = projectCapital(quote, built.cost, project.capital.fleet + opening.lifetime.fleetCapital - built.game.lifetime.fleetCapital)
+    const plan = opening.lines.find((entry) => entry.id === built.id)?.operations?.plan
+    if (plan) project.fleet = plan
+  }
+  const baseline = await forecastOperations(game, months, { start: project.opens, progress: (fraction) => progress?.(fraction / 2) })
+  const report = await forecastOperations(built.game, months, { start: project.opens, progress: (fraction) => progress?.(.5 + fraction / 2) })
+  return { project, prediction: { baseline, report } }
+}
+
+export async function forecastOpening(game: GameState, project: ProjectRecord,
+  progress?: (fraction: number) => void): Promise<ProjectPrediction> {
+  return { report: await forecastOperations(game, 1, { start: project.opens, progress }) }
 }

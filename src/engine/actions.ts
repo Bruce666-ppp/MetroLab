@@ -12,6 +12,7 @@ import type { ConnectionError, ConnectionSelection } from './networkEditing.ts'
 import { abandonTrip, withdrawLineTrips } from './passengers.ts'
 import { branchStart, maxNameLength, newStation, planStationMoves, quoteBranch, quoteInsertion, quoteLine, roundPoint } from './planning.ts'
 import type { LineQuote, PlanningError } from './planning.ts'
+import { captureProject } from './projects.ts'
 import { refreshBranches, registerRail, splitRailPathAt, splitSectionAt, synchronizeRails } from './rails.ts'
 import { joinSections, lineStationIds, routeFor, trainAssignments } from './services.ts'
 import { reviewDays, validOperatingSettings } from './servicePlan.ts'
@@ -51,7 +52,7 @@ export type Action =
 
 export type ActionError = PlanningError | ConnectionError | 'notFound' | 'maxLevel' | 'needsInterchange' | 'invalidHeadway' | 'invalidFare' | 'invalidOperations'
 
-type Result = { game: GameState; id?: string; cost: number; procurement?: number; error?: never }
+type Result = { game: GameState; id?: string; cost: number; procurement?: number; projectId?: string; error?: never }
   | { error: ActionError; game?: never; id?: never; cost?: never }
 
 export { maxNameLength } from './planning.ts'
@@ -161,6 +162,12 @@ export function applyAction(current: GameState, action: Action): Result {
   const updateInfrastructure = () => {
     synchronizeRails(game)
     return refreshBranches(game)
+  }
+  const finishProject = (result: Result, quote: LineQuote, existing: boolean, branchId?: string): Result => {
+    if (!result.game || !result.id || !game.hongKong || existing && !quote.cost) return result
+    const line = game.lines.find((entry) => entry.id === result.id)!
+    const project = captureProject(game, line, quote, result.procurement ?? 0, branchId)
+    return { ...result, projectId: project.id }
   }
   const finish = (id?: string, cost = 0, railsReady = false, capital?: { station?: number; demolition?: number }): Result => {
     if (!canAfford(current, cost)) return { error: 'funds' }
@@ -455,7 +462,7 @@ export function applyAction(current: GameState, action: Action): Result {
         } else if (keepService) {
           for (const train of game.trains) if (train.lineId === old.id) remapTrain(train, previous, old)
         } else reviseService(new Set([old.id]))
-        return finish(old.id, quote.cost, true, plannedCapital(quote))
+        return finishProject(finish(old.id, quote.cost, true, plannedCapital(quote)), quote, true)
       }
       const id = 'line-' + game.nextId++
       const number = Math.max(0, ...game.lines.map((line) => line.number)) + 1
@@ -463,7 +470,7 @@ export function applyAction(current: GameState, action: Action): Result {
         ...(city.hongKong ? { builtCost: quote.cost, fare: initialFare(game), suspended: false,
           operations: { mode: action.design.initialOperations ?? 'auto', settings: {} },
           ...(action.design.scheduled ? { works: scheduleWorks(game, design.track.concat(Object.values(openEnds)), quote.newStations.length) } : {}) } : {}) })
-      return finish(id, quote.cost, false, plannedCapital(quote))
+      return finishProject(finish(id, quote.cost, false, plannedCapital(quote)), quote, false)
     }
     case 'saveBranch': {
       let line = game.lines.find((entry) => entry.id === action.id)
@@ -500,7 +507,7 @@ export function applyAction(current: GameState, action: Action): Result {
         }
       }
       line.builtCost = (line.builtCost ?? 0) + quote.cost
-      return finish(line.id, quote.cost, false, plannedCapital(quote))
+      return finishProject(finish(line.id, quote.cost, false, plannedCapital(quote)), quote, !!prior, branch.id)
     }
     case 'removeBranch': {
       const line = game.lines.find((entry) => entry.id === action.id)

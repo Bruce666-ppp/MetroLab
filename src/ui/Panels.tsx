@@ -223,13 +223,14 @@ export function StationPanel({ game, node, network, reach, playing, back, act, p
   </div>
 }
 
-export function LinePanel({ game, line, playing, back, station, edit, editBranch, removeBranch, act, pickTrain, remove, removeSection, editSection, addStation }: {
+export function LinePanel({ game, line, playing, back, station, edit, editBranch, removeBranch, act, pickTrain, remove, removeSection, editSection, addStation, projectHistory }: {
   game: GameState; line: Line; playing: boolean; back: () => void; station: (id: string) => void; edit: () => void
   act: (action: Action) => boolean; pickTrain: (id: string) => void; remove: () => void; removeSection: (index: number | 'head' | 'tail') => void
   addStation: () => void
   editBranch: (branch: LineBranch) => void
   removeBranch: (branch: LineBranch) => void
   editSection: (index: number | 'head' | 'tail', branch?: LineBranch) => void
+  projectHistory?: React.ReactNode
 }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage ?? 'en'
@@ -271,6 +272,7 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
         line.operations?.plan?.fleet && !period ? 'operations.closed' : 'line.planned')}</div>
     {construction && <div className="construction-progress"><progress className="work-progress" value={Math.max(0, game.minute - construction.start)}
       max={construction.end - construction.start}/><small>{t('calendar.opensOn', { date: dateLabel({ ...game, minute: construction.end }, locale) })}</small></div>}
+    {projectHistory}
     {game.hongKong && !service && <div className="detail-actions">
       {playing && <ActionButton kind="primary" onClick={addStation}><MapPinPlus size={16}/>{t('hk.addStationsToTrack')}</ActionButton>}
       <p className="small-hint">{t('hk.unopened')}</p>
@@ -395,11 +397,12 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
   </div>
 }
 
-export function LineEditor({ game, draft, quote, defaultName, change, cancel, commit, modify, redraw, removeTrack, resume, discard }: {
+export function LineEditor({ game, draft, quote, defaultName, change, cancel, commit, modify, redraw, removeTrack, resume, discard, forecast }: {
   game: GameState; draft: LineDraft; quote: LineQuote; defaultName: string
   change: (next: LineDraft) => void; cancel: () => void; commit: () => void
   modify: (target: EditTarget, point?: Point) => void; redraw: () => void; removeTrack: (key: string) => void
   resume: (reverse?: boolean) => void; discard: () => void
+  forecast?: () => void
 }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage ?? 'en'
@@ -576,6 +579,7 @@ export function LineEditor({ game, draft, quote, defaultName, change, cancel, co
     {quote.error && quote.error !== 'needsStops' && quote.error !== 'turnoutMissing' && <p className="inline-warning">{t('error.' + quote.error)}</p>}
     {old && !draft.branch && draft.kind === 'edit' && (old.stops.join('|') !== draft.stops.join('|') || old.circular !== draft.circular) &&
       <p className="small-hint">{t('line.topologyNotice')}</p>}
+    {game.hongKong && reviewing && forecast && <ActionButton onClick={forecast} disabled={blocked}>{t('project.preview')}</ActionButton>}
     <ActionButton kind="primary" onClick={commit} disabled={reviewing && blocked}>
       <Route size={17}/>{t(reviewing ? draft.kind === 'edit' ? 'line.apply' : 'workspace.build' : 'workspace.finish')}
     </ActionButton>

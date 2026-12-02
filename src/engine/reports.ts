@@ -1,5 +1,6 @@
 import { calendarDate, DAY, dateKey } from './calendar.ts'
 import { blankTotals } from './economy.ts'
+import { observeProjects } from './projects.ts'
 import { satisfactionBook } from './satisfaction.ts'
 import { alternateModes } from './types.ts'
 import type { AlternativeMode, GameState, LineReport, OperatingReport, ReportPeriod, SegmentActivity, Totals } from './types.ts'
@@ -118,6 +119,7 @@ function periodKey(game: GameState, minute: number, period: ReportPeriod) {
 }
 
 export function rememberDay(game: GameState, record: OperatingReport) {
+  observeProjects(game, record)
   const periods = { ...game.operatingBook?.periods }
   const previous = { ...game.operatingBook?.previous }
   for (const period of reportPeriods) {

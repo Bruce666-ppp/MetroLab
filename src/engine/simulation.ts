@@ -8,6 +8,7 @@ import type { DistrictAccess } from './network.ts'
 import { DEMAND_INTERVAL, generateDemand, processPassengers } from './passengers.ts'
 import { operateTrains } from './trains.ts'
 import { dayReport, emptyModes, rememberDay } from './reports.ts'
+import { nextProjectClose, observeProjects, recordOpeningFleet } from './projects.ts'
 import { servicePeriodKey } from './servicePlan.ts'
 import { workSignature } from './works.ts'
 import type { GameState, Mode } from './types.ts'
@@ -49,7 +50,13 @@ export function advanceGame(previous: GameState, minutes: number): GameState {
   let coverage: number | undefined
   let construction = workSignature(game)
   let service = game.hongKong ? servicePeriodKey(game) : ''
+  let closing = nextProjectClose(game)
   for (let i = 0; i < steps; i++) {
+    if (game.minute + TICK === closing) {
+      observeProjects(game, dayReport(game, closing))
+      closing = Math.min(Infinity, ...(game.projects ?? []).filter((project) => project.ends > closing && project.ends % DAY)
+        .map((project) => project.ends))
+    }
     if ((game.minute + TICK) % DAY === 0) rememberDay(game, dayReport(game, game.minute + TICK))
     game.minute += TICK
     if (game.minute % DAY === 0 && game.hongKong) {
@@ -63,7 +70,11 @@ export function advanceGame(previous: GameState, minutes: number): GameState {
       }
       const pending = workSignature(game)
       if (pending !== construction) { access = undefined; construction = pending }
-      for (const line of game.lines) if (reviewFleet(game, line, false, previousActivity[line.id])) access = undefined
+      for (const line of game.lines) {
+        const purchased = reviewFleet(game, line, false, previousActivity[line.id])
+        if (purchased) access = undefined
+        recordOpeningFleet(game, line, purchased)
+      }
       coverage = undefined
     }
     processPassengers(game)
