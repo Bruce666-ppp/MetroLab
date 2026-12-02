@@ -1,6 +1,7 @@
 import { DAY, TICK } from './calendar.ts'
 import { getCity } from './city.ts'
 import { buyRollingStock, HKD, salvage, trainRefund } from './economy.ts'
+import { representativeFare } from './fares.ts'
 import { clamp } from './geometry.ts'
 import { historicalProfile, priceScale } from './hkHistory.ts'
 import { demandWindows, forecastRouteDemand } from './hongKongDemand.ts'
@@ -67,7 +68,7 @@ const forecasts = new WeakMap<Line['track'], {
   stations: GameState['stations']; key: string; values: Map<ServiceRoute, RouteForecast>
 }>()
 function forecast(game: GameState, line: Line, route: ServiceRoute): RouteForecast {
-  const price = line.fare ?? HKD.fare
+  const price = representativeFare(game, line.fare ?? HKD.fare)
   const key = historicalProfile(game).key + '|' + price
   const known = forecasts.get(line.track)
   const values = known?.stations === game.stations && known.key === key ? known.values : new Map<ServiceRoute, RouteForecast>()
@@ -159,7 +160,8 @@ function candidatePlan(game: GameState, line: Line, settings: OperatingSettings,
     const dispatches = departures * (desired[index].route.circular ? 1 : 2)
     dailyOperating += hours * 60 * band.trains * (HKD.crewMinute + model.maintenancePerCarMinute * order.cars - HKD.idleTrainMinute) +
       dispatches * forecasts[index].km * order.cars * model.kWhPerCarKm * 2.2
-    dailyRevenue += hours * Math.min(band.trips, band.capacity * (desired[index].route.circular ? 1 : 2)) * (line.fare ?? HKD.fare)
+    dailyRevenue += hours * Math.min(band.trips, band.capacity * (desired[index].route.circular ? 1 : 2)) *
+      representativeFare(game, line.fare ?? HKD.fare)
     opportunityCost += hours * (band.interval ? band.trips * (band.interval * 1.8) + Math.max(0, band.demand - band.capacity * observedLoad) * 70 :
       band.trips * 80 + 50_000)
   }

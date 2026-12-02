@@ -33,3 +33,10 @@
 - GitHub Actions tested and deployed `483058d`. The public page returned HTTP 200 and referenced the same assets as the local build. A new public Chromium session built a line in 1979, received a paid three-train fleet and a seven-minute headway, displayed a moving train and recorded completed journeys. [Deployment run](https://github.com/Bruce666-ppp/MetroLab/actions/runs/46675529300)
 
 Use [the implementation checklist](IMPLEMENTATION_CHECKLIST.md) to resume from the first unchecked requirement. This log distinguishes prior release results from tests run on this branch.
+
+## 2026-12-02
+
+- The fares and border upgrade starts from the published `5cd9108` release. The working tree was clean at the start. That release verified automatic fleets, historical demand, calendar advancement, and 100-, 300-, and 500-station map fixtures.
+- The fare checkpoint introduces three network tariffs, fare history, paid-area metering and revenue allocation by distance ridden in schema 9. Players entering from older saves with line-specific fares retain those settings until applying a network tariff.
+- The fare, topology and save suites passed 12 tests. Tests covered harbour and multi-line journeys, separate re-entry, all tariffs, historically priced defaults, mode choice after repricing and migrating legacy accounts.
+- Next work covers cohort affordability, satisfaction and isolated operating projections.

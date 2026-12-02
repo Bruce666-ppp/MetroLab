@@ -47,7 +47,9 @@ function plan(a: Point, b: Point, method: TrackMethod = 'underground'): LineDesi
 }
 
 function railway(a: Point, b: Point, trains = 2) {
-  let game = act(fresh(), { type: 'saveLine', design: { ...plan(a, b), initialOperations: 'manual' } })
+  const imported = fresh()
+  delete imported.fareBook
+  let game = act(imported, { type: 'saveLine', design: { ...plan(a, b), initialOperations: 'manual' } })
   for (let i = 0; i < trains; i++) game = act(game, { type: 'buyTrain', id: game.lines[0].id })
   return game
 }

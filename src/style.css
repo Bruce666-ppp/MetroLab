@@ -751,3 +751,12 @@ kbd { font-family: var(--mono); font-size: .76rem; border-radius: 4px; border: 1
   .map-sources { right: 51px; gap: 4px; }
   .map-sources.above-draw { top: 51px; right: 6px; }
 }
+.fare-manager form { display: grid; gap: 8px; }
+.fare-group { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-width: 0; }
+.fare-group legend { font-weight: 650; }
+.fare-check { display: flex; align-items: center; gap: 6px; }
+.fare-line + .fare-line { margin-top: 12px; }
+.fare-comparison { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: .84rem; }
+.fare-comparison th, .fare-comparison td { text-align: right; padding: 5px; border-bottom: 1px solid var(--line); }
+.fare-comparison th:first-child { text-align: left; }
+.fare-history { padding-left: 16px; font-size: .84rem; }

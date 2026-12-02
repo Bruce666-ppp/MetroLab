@@ -137,6 +137,8 @@ export interface PassengerGroup {
   egress: number
   legs: Leg[]
   tickets?: { lineId: string; fare: number }[]
+  fareMeter?: import('./fares.ts').FareMeter
+  rider?: import('./fares.ts').FareRider
   riddenLines?: string[]
   alternative?: AlternativeMode
   origin?: string
@@ -247,6 +249,7 @@ export interface StationActivity {
 }
 
 export interface GameState {
+  fareBook?: import('./fares.ts').FareBook
   version: number
   cityId: string
   mode: Mode

@@ -315,11 +315,11 @@ export function LinePanel({ game, line, playing, back, station, edit, editBranch
       {line.circular && <Rows entries={services.map((entry) => [directionName(entry.direction),
         entry.interval === undefined ? '—' : t('common.minutes', { value: number(entry.interval, locale) })])}/>}
       {playing && service && game.hongKong && <>
-        <form className="fare-form" onSubmit={(event) => { event.preventDefault(); act({ type: 'fare', id: line.id, fare: Number(fare) }) }}>
+        {!game.fareBook && <form className="fare-form" onSubmit={(event) => { event.preventDefault(); act({ type: 'fare', id: line.id, fare: Number(fare) }) }}>
           <label>{t('hk.baseFare')}<input type="number" value={fare} required min={HKD.minimumFare} max={HKD.maximumFare}
             step="1" onChange={(event) => setFare(event.target.value)}/></label>
           <button type="submit" className="action-button" disabled={fare === '' || Number(fare) === line.fare}>{t('common.confirm')}</button>
-        </form>
+        </form>}
         <ActionButton onClick={() => act({ type: 'service', id: line.id, running: Boolean(line.suspended) })}>
           {t(line.suspended ? 'hk.resumeService' : 'hk.suspendService')}
         </ActionButton>

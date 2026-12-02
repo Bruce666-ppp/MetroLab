@@ -1,6 +1,8 @@
 import { getCity } from './city.ts'
 import { allTrack, headAnchor, openEndOf, tailAnchor } from './alignment.ts'
 import { buyRollingStock, canAfford, HKD, initialFare, interchangePrice, measurePieces, salvage, spendCapital, trainPrice, trainRefund, upgradePrice } from './economy.ts'
+import { activeFare, validFarePolicy } from './fares.ts'
+import type { FarePolicy } from './fares.ts'
 import { commissionFleet, compatibleOrders, newFleetTrain, previewFleet, replanEditedLines, reviewFleet } from './fleetPlanning.ts'
 import { demandWindows } from './hongKongDemand.ts'
 import { clamp } from './geometry.ts'
@@ -41,6 +43,7 @@ export type Action =
   | { type: 'throughLine'; selection: ConnectionSelection; keep: string }
   | { type: 'headway'; id: string; headway: number }
   | { type: 'fare'; id: string; fare: number }
+  | { type: 'setFarePolicy'; policy: FarePolicy }
   | { type: 'configureOperations'; id: string; mode: LineOperations['mode']; settings: OperatingSettings; fare?: number }
   | { type: 'service'; id: string; running: boolean }
   | { type: 'setTrainActive'; id: string; active: boolean }
@@ -591,11 +594,19 @@ export function applyAction(current: GameState, action: Action): Result {
       const result = finish(train.id)
       return result.game ? { ...result, cost: price } : result
     }
+    case 'setFarePolicy': {
+      if (!game.hongKong || !validFarePolicy(action.policy)) return { error: 'invalidFare' }
+      if (JSON.stringify(activeFare(game)) === JSON.stringify(action.policy)) return finish()
+      game.fareBook = { changes: [...game.fareBook?.changes ?? [], { minute: game.minute, policy: structuredClone(action.policy) }] }
+      const procurement = game.lines.reduce((total, line) => total + reviewFleet(game, line, true), 0)
+      const result = finish()
+      return result.game && procurement ? { ...result, procurement } : result
+    }
     case 'configureOperations': {
       const line = game.lines.find((entry) => entry.id === action.id)
       if (!line || !city.hongKong) return { error: 'notFound' }
       if (!validOperatingSettings(action.settings)) return { error: 'invalidOperations' }
-      if (action.fare !== undefined) {
+      if (action.fare !== undefined && !game.fareBook) {
         if (!Number.isInteger(action.fare) || action.fare < HKD.minimumFare || action.fare > HKD.maximumFare) return { error: 'invalidFare' }
         line.fare = action.fare
       }
@@ -627,6 +638,7 @@ export function applyAction(current: GameState, action: Action): Result {
       const line = game.lines.find((entry) => entry.id === action.id)
       if (!line || !city.hongKong) return { error: 'notFound' }
       if (action.type === 'fare') {
+        if (game.fareBook) return { error: 'invalidFare' }
         if (!Number.isInteger(action.fare) || action.fare < HKD.minimumFare || action.fare > HKD.maximumFare) return { error: 'invalidFare' }
         line.fare = action.fare
       } else {

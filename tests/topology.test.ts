@@ -161,7 +161,7 @@ test('branch trains board only their own journeys, and edits, rail reuse, and sa
   const transfer = journey(state, trunkEnd, destination)!
   assert.deepEqual(transfer.legs.map((leg) => [leg.board, leg.alight, leg.routeId]),
     [[trunkEnd, common, undefined], [common, destination, branch.id]])
-  assert.equal(transfer.tickets.length, 1)
+  assert.deepEqual(Object.keys(transfer.farePath!.lines), [line.id])
   assert.equal(buildStationNetwork(state.stations, state.lines).get(common)?.interchange, false)
   const direct = journey(state, origin, destination)!
   state.queues[origin] = [{ ...direct, count: 10, started: state.minute, readyAt: state.minute }]

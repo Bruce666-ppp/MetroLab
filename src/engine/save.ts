@@ -3,6 +3,7 @@ import { DAY, LEGACY_EPOCH } from './calendar.ts'
 import { reviewFleet } from './fleetPlanning.ts'
 import { headAnchor, legacyTrack, tailAnchor } from './alignment.ts'
 import { blankTotals, HKD, trackMethods } from './economy.ts'
+import { validFareBook } from './fares.ts'
 import { distance } from './geometry.ts'
 import { HONG_KONG } from './hongKong.ts'
 import { pairsOf } from './network.ts'
@@ -247,7 +248,8 @@ export function loadGame(storage: StorageIO): SaveSlot | undefined {
       game.version = 4
     }
     if (slot.game.version === 3) slot.game.version = 4
-    if (![4, 5, 6, 7, SAVE_VERSION].includes(slot.game.version) || !validGame(slot.game, true)) return undefined
+    if (![4, 5, 6, 7, 8, SAVE_VERSION].includes(slot.game.version) || !validGame(slot.game, true)) return undefined
+    if (slot.game.fareBook !== undefined && !validFareBook(slot.game.fareBook, slot.game.minute)) return undefined
     if (slot.game.version < 7) slot.game.calendarStart ??= LEGACY_EPOCH
     if (slot.game.calendarStart !== undefined && (typeof slot.game.calendarStart !== 'string' ||
       !/^\d{4}-\d\d-\d\d$/.test(slot.game.calendarStart) || !Number.isFinite(Date.parse(slot.game.calendarStart)))) return undefined

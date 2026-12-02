@@ -81,7 +81,9 @@ test('historical train availability and shortest platform constrain manual order
 })
 
 test('manual plans and fares survive review and can return to automatic operation', () => {
-  let game = act(opening(), build)
+  const imported = opening()
+  delete imported.fareBook
+  let game = act(imported, build)
   const id = game.lines[0].id
   game = act(game, { type: 'configureOperations', id, mode: 'manual', fare: 5,
     settings: { model: 'm', cars: 6, fleet: 3, reserve: 1, first: 360, last: 1380, headways: { morning: 8, midday: 12 } } })
@@ -245,6 +247,7 @@ test('planned service hours change the operating estimate and corrupt operations
 
 test('a harbour service attracts trips from alternate modes and a lower-cost parallel service changes the selected line', () => {
   const start = opening()
+  delete start.fareBook
   const crossing: LineDesign = { ...lineDesign, proposed: { a: { x: 642.7, y: 913.5 }, b: { x: 798.4, y: 722.9 } } }
   let game = act(start, { type: 'saveLine', design: crossing })
   const first = game.lines[0], [from, to] = first.stops

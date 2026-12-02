@@ -1,5 +1,6 @@
 import { activityOf, isWeekend, minuteOfDay, populationOf } from './city.ts'
 import { FARE, lineActivity, post } from './economy.ts'
+import { fareForMeter, moneyRound } from './fares.ts'
 import { clamp, distance } from './geometry.ts'
 import { generateHongKongDemand, retainAlternative } from './hongKongDemand.ts'
 import { stationCapacity } from './network.ts'
@@ -134,13 +135,27 @@ export function processPassengers(game: GameState) {
   game.egress = game.egress.filter((group) => {
     if (group.readyAt > game.minute) return true
     const travelTime = game.minute - group.started
-    const fare = group.count * (game.hongKong ? (group.tickets ?? []).reduce((total, ticket) => total + ticket.fare, 0) : FARE)
-    for (const ticket of group.tickets ?? []) {
+    const cents = group.fareMeter && fareForMeter(game, group.fareMeter, group.rider)
+    const fare = cents === undefined ? group.count *
+      (game.hongKong ? (group.tickets ?? []).reduce((total, ticket) => total + ticket.fare, 0) : FARE) : cents * group.count / 100
+    if (cents !== undefined && group.fareMeter?.path.km) {
+      const total = cents * group.count
+      let km = 0, credited = 0
+      const shares = Object.entries(group.fareMeter.path.lines)
+      for (const [i, [id, distance]] of shares.entries()) {
+        km += distance
+        const next = i === shares.length - 1 ? total : Math.round(total * km / group.fareMeter.path.km)
+        const stats = lineActivity(game, id)
+        if (stats) stats.fares = moneyRound(stats.fares + (next - credited) / 100)
+        credited = next
+      }
+    } else for (const ticket of group.tickets ?? []) {
       const activity = lineActivity(game, ticket.lineId)
-      if (activity) activity.fares += group.count * ticket.fare
+      if (activity) activity.fares = moneyRound(activity.fares + group.count * ticket.fare)
     }
-    game.funds += fare
-    post(game, 'fares', fare)
+    game.funds = moneyRound(game.funds + fare)
+    game.today.fares = moneyRound(game.today.fares + fare)
+    game.lifetime.fares = moneyRound(game.lifetime.fares + fare)
     post(game, 'arrived', group.count)
     const destinationLine = group.riddenLines?.at(-1) ?? group.tickets?.at(-1)?.lineId
     if (destinationLine) {

@@ -3,6 +3,7 @@ import { calendarYear, TICK } from './calendar.ts'
 import { assignDuty, retireStabledTrains } from './fleetPlanning.ts'
 import { DWELL, nextStop, TRAIN_SPEED, trainLoad } from './network.ts'
 import { HKD, lineActivity, post, postExpense } from './economy.ts'
+import { addFareSection, fareSection } from './fares.ts'
 import { isPeak } from './hongKongDemand.ts'
 import { priceScale } from './hkHistory.ts'
 import { admitGroup, trackStationActivity } from './passengers.ts'
@@ -209,6 +210,13 @@ export function operateTrains(game: GameState, elapsed: number) {
     const profile = serviceProfile(section, train)
     if (!trackAvailable(game, section, train, Math.ceil(profile.duration / TICK) * TICK)) continue
     if (scheduled) board(game, train, route.stops[train.at])
+    if (game.fareBook && train.loads.length) {
+      const { km, harbour } = fareSection(section)
+      for (const group of train.loads) if (group.fareMeter) {
+        const meter = group.fareMeter
+        group.fareMeter = { ...meter, path: addFareSection(meter.path, train.lineId, km, harbour) }
+      }
+    }
     const stats = lineActivity(game, line.id)
     if (stats) {
       stats.departures++

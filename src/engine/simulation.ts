@@ -1,6 +1,7 @@
 import { developCity, getCity } from './city.ts'
 import { DAY, HONG_KONG_OPENING, LEGACY_EPOCH, TICK } from './calendar.ts'
 import { applyOperatingMinute, blankTotals, grantMilestones, HKD, INITIAL_BUDGET, netOperating } from './economy.ts'
+import { defaultFarePolicy } from './fares.ts'
 import { reviewFleet } from './fleetPlanning.ts'
 import { cityCoverage, getDistrictAccess, lineLength, servedStationIds } from './network.ts'
 import type { DistrictAccess } from './network.ts'
@@ -11,21 +12,21 @@ import { servicePeriodKey } from './servicePlan.ts'
 import { workSignature } from './works.ts'
 import type { GameState, Mode } from './types.ts'
 
-export const SAVE_VERSION = 8
+export const SAVE_VERSION = 9
 export { TICK } from './calendar.ts'
 
 export const blankOperations = () => ({ lineActivity: {}, od: {}, alternatives: emptyModes() })
 
 export function newGame(mode: Mode, cityId = 'marlow'): GameState {
   const city = getCity(cityId)
+  const clock = { minute: city.hongKong ? 420 : 365, calendarStart: city.hongKong ? HONG_KONG_OPENING : LEGACY_EPOCH }
   return {
-    version: SAVE_VERSION, cityId: city.id, mode, minute: city.hongKong ? 420 : 365, funds: city.hongKong ? HKD.initial : INITIAL_BUDGET, nextId: 1,
-    calendarStart: city.hongKong ? HONG_KONG_OPENING : LEGACY_EPOCH,
+    version: SAVE_VERSION, cityId: city.id, mode, ...clock, funds: city.hongKong ? HKD.initial : INITIAL_BUDGET, nextId: 1,
     stations: [], lines: [], trains: [], queues: {}, egress: [],
     growth: Object.fromEntries(city.districts.map((area) => [area.id, Number(area.opens === 1)])),
     carry: {}, districtDemand: {}, stationActivity: {}, today: blankTotals(), lifetime: blankTotals(), history: [],
     hourArrivals: 0, hourBalance: 0, milestones: [], revision: 0,
-    ...(city.hongKong ? { hongKong: blankOperations(), infrastructure: {} } : {}),
+    ...(city.hongKong ? { hongKong: blankOperations(), infrastructure: {}, fareBook: { changes: [{ minute: 0, policy: defaultFarePolicy(clock) }] } } : {}),
   }
 }
 

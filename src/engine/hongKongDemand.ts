@@ -2,6 +2,7 @@ import { calendarDayType, LEGACY_EPOCH } from './calendar.ts'
 import type { DayType } from './calendar.ts'
 import { minuteOfDay } from './city.ts'
 import { post } from './economy.ts'
+import { newFareMeter } from './fares.ts'
 import { distance } from './geometry.ts'
 import { ferryAccess, hongKong } from './hongKong.ts'
 import { gateways, historicalProfile, priceScale } from './hkHistory.ts'
@@ -372,7 +373,7 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
       const tickets = new Map((group.tickets ?? []).filter((ticket) => group.riddenLines?.includes(ticket.lineId))
         .map((ticket) => [ticket.lineId, ticket]))
       for (const ticket of journey.tickets) if (!tickets.has(ticket.lineId)) tickets.set(ticket.lineId, ticket)
-      group.tickets = [...tickets.values()]
+      if (!game.fareBook || group.fareMeter) group.tickets = [...tickets.values()]
       group.legs = journey.legs
     }
   }
@@ -441,8 +442,12 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
         const key = JSON.stringify([option.journey.legs, walk, egress, other.mode, zones[i].id])
         const existing = newQueue.get(key)
         if (existing) existing.count += passengers
-        else newQueue.set(key, { count: passengers, started: game.minute, readyAt: game.minute + walk, egress,
-          legs: option.journey.legs, tickets: option.journey.tickets, alternative: other.mode, origin: zones[i].id })
+      else {
+        const fareMeter = newFareMeter(game)
+        newQueue.set(key, { count: passengers, started: game.minute, readyAt: game.minute + walk, egress,
+          legs: option.journey.legs, tickets: option.journey.tickets, alternative: other.mode, origin: zones[i].id,
+          ...(fareMeter ? { fareMeter } : {}) })
+      }
       }
     }
     game.districtDemand[zones[i].id] = leaving

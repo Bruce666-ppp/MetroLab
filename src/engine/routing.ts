@@ -1,5 +1,7 @@
 import { sectionAt } from './alignment.ts'
 import { HKD } from './economy.ts'
+import { activeFare, addFareSection, emptyFarePath, fareCents, fareSection } from './fares.ts'
+import type { FarePath, FarePolicy, FareRider } from './fares.ts'
 import { clamp } from './geometry.ts'
 import { priceScale } from './hkHistory.ts'
 import { DWELL, nextStop, trainLoad, waitingAt, stationCapacity } from './network.ts'
@@ -15,6 +17,8 @@ interface Edge extends Leg {
   minutes: number
   wait: number
   fare: number
+  km: number
+  harbour: boolean
 }
 
 interface Node {
@@ -28,12 +32,14 @@ interface Node {
   arrival?: Edge
   previous?: Node
   walk: number
+  paidPath?: FarePath
 }
 
 interface RoutingNetwork {
   outgoing: Map<string, Edge[]>
   transfers: Set<string>
   fareWeight: number
+  policy?: FarePolicy
 }
 
 export interface Journey {
@@ -43,6 +49,7 @@ export interface Journey {
   egress: number
   cost: number
   tickets: { lineId: string; fare: number }[]
+  farePath?: FarePath
 }
 
 export function makeRoutingNetwork(game: GameState): RoutingNetwork {
@@ -77,7 +84,7 @@ export function makeRoutingNetwork(game: GameState): RoutingNetwork {
             const section = sectionAt(route, i, direction)!
             const minutes = service.reduce((total, train) => total + serviceProfile(section, train, direction).duration, 0) / service.length + DWELL
             segments.push({ lineId: line.id, ...(route.id ? { routeId: route.id } : {}), board: from, alight: to, direction, minutes, wait: 0,
-              fare: game.hongKong ? line.fare ?? HKD.fare : 0 })
+              fare: game.hongKong ? line.fare ?? HKD.fare : 0, ...fareSection(section) })
           }
         }
         const cycle = segments.reduce((sum, segment) => sum + segment.minutes, 0) + (band && !route.circular ? terminalRecovery * 2 : 0)
@@ -92,7 +99,7 @@ export function makeRoutingNetwork(game: GameState): RoutingNetwork {
     }
   }
   const transfers = new Set([...nodes].filter(([, node]) => node.interchange).map(([id]) => id))
-  return { outgoing, transfers, fareWeight: 0.52 / (game.hongKong ? priceScale(game) : 1) }
+  return { outgoing, transfers, fareWeight: 0.52 / (game.hongKong ? priceScale(game) : 1), policy: activeFare(game) }
 }
 
 class Frontier {
@@ -129,10 +136,12 @@ class Frontier {
   }
 }
 
-export function routesFrom(network: RoutingNetwork, origins: AccessLink[]) {
+export function routesFrom(network: RoutingNetwork, origins: AccessLink[], rider?: FareRider) {
   const bestByStation = new Map<string, Node>()
   const frontier = new Frontier()
   const best = new Map<string, number>()
+  const policy = network.policy
+  const initialFare = policy?.mode === 'flat' ? fareCents(policy, emptyFarePath(), rider) / 100 : 0
   const key = (node: Node) => node.station + '|' + node.lineId + '|' + (node.routeId ?? '') + '|' + node.direction + '|' + node.origin
   const add = (node: Node) => {
     const nodeKey = key(node)
@@ -158,10 +167,13 @@ export function routesFrom(network: RoutingNetwork, origins: AccessLink[]) {
       if (transfer && !network.transfers.has(node.station)) continue
       const routeChange = sameLine && !sameRoute
       const elapsed = node.elapsed + edge.minutes + (sameRoute ? 0 : edge.wait) + (transfer ? 4 : routeChange ? 2.5 : 0)
-      const cost = node.cost + elapsed - node.elapsed + (sameLine ? 0 : edge.fare * network.fareWeight)
+      const paidPath = policy && policy.mode !== 'flat' ?
+        addFareSection(node.paidPath ?? emptyFarePath(), edge.lineId, edge.km, edge.harbour) : undefined
+      const cost = policy ? elapsed + network.fareWeight * (paidPath ? fareCents(policy, paidPath, rider) / 100 : initialFare) :
+        node.cost + elapsed - node.elapsed + (sameLine ? 0 : edge.fare * network.fareWeight)
       if (cost <= 145) {
         add({ station: edge.alight, origin: node.origin, lineId: edge.lineId, routeId: edge.routeId, direction: edge.direction, cost, elapsed,
-          arrival: edge, previous: node, walk: node.walk })
+          arrival: edge, previous: node, walk: node.walk, paidPath })
       }
     }
   }
@@ -183,16 +195,19 @@ export function routesFrom(network: RoutingNetwork, origins: AccessLink[]) {
     edges.reverse()
     const legs: Leg[] = []
     const tickets: Journey['tickets'] = []
+    let farePath = policy ? emptyFarePath() : undefined
     for (const edge of edges) {
+      if (farePath) farePath = addFareSection(farePath, edge.lineId, edge.km, edge.harbour)
       const last = legs.at(-1)
       if (last?.lineId === edge.lineId && last.routeId === edge.routeId && last.direction === edge.direction) {
         last.alight = edge.alight
       } else {
         legs.push({ board: edge.board, alight: edge.alight, lineId: edge.lineId, direction: edge.direction,
           ...(edge.routeId ? { routeId: edge.routeId } : {}) })
-        if (last?.lineId !== edge.lineId) tickets.push({ lineId: edge.lineId, fare: edge.fare })
+        if (!policy && last?.lineId !== edge.lineId) tickets.push({ lineId: edge.lineId, fare: edge.fare })
       }
     }
-    return { legs, minutes: destination.elapsed + egress, access: destination.walk, egress, cost: minutes, tickets }
+    return { legs, minutes: destination.elapsed + egress, access: destination.walk, egress, cost: minutes, tickets,
+      ...(farePath ? { farePath } : {}) }
   }
 }

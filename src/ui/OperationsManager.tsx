@@ -93,8 +93,8 @@ function OperationsForm({ game, line, act }: Props) {
         onChange={(event) => update({ last: timeOrEmpty(event.target.value) })}/></label>
       {demandWindows.map((period) => <div key={period}>{numeric(t('operations.period.' + period), settings.headways?.[period],
         (value) => update({ headways: { ...settings.headways, [period]: value } }), headwayLimits.min, headwayLimits.max, .5)}</div>)}
-      <label className="input-field">{t('hk.baseFare')}<input type="number" value={fare} min={HKD.minimumFare} max={HKD.maximumFare}
-        required onChange={(event) => setFare(event.target.value)}/></label>
+      {!game.fareBook && <label className="input-field">{t('hk.baseFare')}<input type="number" value={fare} min={HKD.minimumFare} max={HKD.maximumFare}
+        required onChange={(event) => setFare(event.target.value)}/></label>}
     </div>
     {(line.circular || !!line.branches?.length) && <fieldset>
       <legend>{t('operations.routeWeights')}</legend>

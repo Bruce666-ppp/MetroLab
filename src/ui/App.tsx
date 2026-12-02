@@ -30,6 +30,7 @@ import { CityMap } from './CityMap.tsx'
 import { AdvanceDialog, AdvanceReportDialog, CalendarReports } from './CalendarPanel.tsx'
 import { Footer, Header, Indicators, ModeMenu, Tools } from './Chrome.tsx'
 import { ConfirmDialog, HelpDialog, SettingsDialog } from './Dialogs.tsx'
+import { FarePanel } from './FarePanel.tsx'
 import { gameMoney, lineLabel, number, stationLabel } from './format.ts'
 import { PerformancePanel } from './PerformancePanel.tsx'
 import type { PerformanceStats } from './performanceStats.ts'
@@ -324,7 +325,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     }
     const networkEdit = ['buildStation', 'insertStation', 'moveStation', 'removeStation', 'renameStation', 'saveLine', 'removeLine', 'removeSection',
       'removeBranch', 'saveBranch', 'skipStop', 'removeStationTracks', 'buildConnection', 'removeConnection', 'throughLine', 'interchange',
-      'upgradeStation', 'configureOperations'].includes(command.type)
+      'upgradeStation', 'configureOperations', 'setFarePolicy'].includes(command.type)
     if (networkEdit && speed) setSpeed(0)
     if (!speed || networkEdit) pausedUndo.current = [...pausedUndo.current.slice(-39), previous]
     pausedRedo.current = []
@@ -1003,6 +1004,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
         </div>}
         <div className="inspector-body">
           {tab === 'analytics' && showTabs ? <><AnalyticsPanel game={game} metrics={metrics}/>
+              {playing && game.hongKong && <FarePanel game={game} apply={(command) => !!action(command)}/>}
               <CalendarReports game={game} openLast={() => showReport(true)} focus={(point) => setFocusPoint({ ...point })}/></>
             : tool === 'connect' ? <ThroughPanel game={game} value={connection} keep={keepLine} change={changeConnection}
               setKeep={setKeepLine} quote={through} physical={physical} submit={submitConnection}/>

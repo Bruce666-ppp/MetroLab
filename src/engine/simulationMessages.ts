@@ -2,7 +2,7 @@ import type { GameState } from './types.ts'
 import type { AdvanceMonths, CalendarProgress } from './calendarAdvance.ts'
 import type { OperatingReport } from './types.ts'
 
-type RuntimeState = Omit<GameState, 'version' | 'cityId' | 'mode' | 'stations' | 'lines' | 'infrastructure' | 'revision'>
+type RuntimeState = Omit<GameState, 'version' | 'cityId' | 'mode' | 'stations' | 'lines' | 'infrastructure' | 'revision' | 'fareBook'>
 type RuntimeUpdate = RuntimeState & { releaseTimes: number[]; routeReleaseTimes: (Record<string, number> | undefined)[];
   operations: [number, GameState['lines'][number]['operations']][] }
 
@@ -12,7 +12,7 @@ export type SimulationResponse = 'ready' | { kind: 'advanced'; runtime: RuntimeU
   { kind: 'calendarError' }
 
 export function clockSnapshot(game: GameState, before?: GameState): RuntimeUpdate {
-  const { version, cityId, mode, stations, lines, infrastructure, revision, ...runtime } = game
+  const { version, cityId, mode, stations, lines, infrastructure, revision, fareBook, ...runtime } = game
   const operations: RuntimeUpdate['operations'] = []
   lines.forEach((line, index) => {
     if (line.operations !== before?.lines[index]?.operations) operations.push([index, line.operations])
