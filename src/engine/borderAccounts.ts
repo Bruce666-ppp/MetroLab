@@ -40,14 +40,18 @@ export interface BorderWindow {
   od: Record<string, number>
   lines: Record<string, number>
   modes: Partial<Record<BorderMode, number>>
+  railPurposes?: Partial<Record<BorderPurpose, number>>
 }
 export type BorderReport = Partial<Record<PortId, Partial<Record<BorderDirection, Record<string, BorderWindow>>>>>
-type Values = Omit<BorderWindow, 'zones' | 'purposes' | 'lines' | 'modes' | 'od'>
+type Values = Omit<BorderWindow, 'zones' | 'purposes' | 'lines' | 'modes' | 'od' | 'railPurposes'>
 const fields = ['requested', 'crossed', 'rail', 'lost', 'waitMinutes', 'fares', 'boardingWait', 'boardings', 'diverted'] as const
 const blankWindow = (): BorderWindow => ({ requested: 0, crossed: 0, rail: 0, lost: 0, waitMinutes: 0, maxQueue: 0,
   fares: 0, boardingWait: 0, boardings: 0, diverted: 0, peakLoad: 0, zones: {}, purposes: {}, od: {}, lines: {}, modes: {} })
 export const borderFilters = ['all', 'weekday', 'weekend', 'morning', 'evening'] as const
 export type BorderFilter = typeof borderFilters[number]
+export const borderLayers = ['borderGateways', 'borderDemand', 'borderOD', 'borderCoverage', 'borderCongestion'] as const
+export type BorderLayer = typeof borderLayers[number]
+export const isBorderLayer = (layer: string): layer is BorderLayer => borderLayers.some((entry) => entry === layer)
 
 function sections(game: GameState, trip: Pick<BorderJourney, 'port' | 'direction'>) {
   if (!game.hongKong) return []
@@ -83,7 +87,11 @@ export function recordBorderRequest(game: GameState, trip: BorderJourney, count:
 export function recordBorderMode(game: GameState, trip: BorderJourney, mode: BorderMode, count: number, lines: string[] = []) {
   for (const row of sections(game, trip)) {
     row.modes[mode] = (row.modes[mode] ?? 0) + count
-    if (mode === 'rail') for (const id of lines) row.lines[id] = (row.lines[id] ?? 0) + count
+    if (mode === 'rail') {
+      const purposes = row.railPurposes ??= {}
+      purposes[trip.purpose] = (purposes[trip.purpose] ?? 0) + count
+      for (const id of lines) row.lines[id] = (row.lines[id] ?? 0) + count
+    }
   }
 }
 
@@ -109,7 +117,8 @@ export function sumBorderWindows(first: BorderWindow, second: BorderWindow, sign
     peakLoad: sign === 1 ? Math.max(first.peakLoad, second.peakLoad) : first.peakLoad,
     zones: sumRecord(first.zones, second.zones, sign), purposes: sumRecord(first.purposes, second.purposes, sign),
     od: sumRecord(first.od, second.od, sign), lines: sumRecord(first.lines, second.lines, sign),
-    modes: sumRecord(first.modes, second.modes, sign) } as BorderWindow
+    modes: sumRecord(first.modes, second.modes, sign), ...(first.railPurposes || second.railPurposes ?
+      { railPurposes: sumRecord(first.railPurposes ?? {}, second.railPurposes ?? {}, sign) } : {}) } as BorderWindow
 }
 
 export function addBorderReport(first?: BorderReport, second?: BorderReport, sign: 1 | -1 = 1) {
@@ -134,7 +143,7 @@ export function borderTotals(report?: BorderReport, filter: BorderFilter = 'all'
   for (const [id, rows] of Object.entries(report ?? {})) {
     if (port && port !== id) continue
     for (const way of direction ? [direction] : borderDirections) {
-      const row = rows[way]?.[filter]
+      const row = rows?.[way]?.[filter]
       if (row) totals = sumBorderWindows(totals, row)
     }
   }

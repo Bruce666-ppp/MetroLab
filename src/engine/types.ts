@@ -4,7 +4,7 @@ export type Mode = 'career' | 'sandbox'
 export type Direction = 1 | -1
 export type Speed = 0 | 1 | 2 | 4 | 8 | 12 | 24
 export type Layer = 'standard' | 'population' | 'employment' | 'demand' | 'coverage' | 'flow' | 'stationFlow' | 'unmet' |
-  'congestion' | 'accessibility' | 'engineering' | 'activity' | 'od' | 'trains'
+  'congestion' | 'accessibility' | 'engineering' | 'activity' | 'od' | 'trains' | import('./borderAccounts.ts').BorderLayer
 export type StationLevel = 1 | 2 | 3
 export type TrackMethod = 'underground' | 'elevated' | 'atGrade'
 export type TrackStructure = 'shallow' | 'deep' | 'mountain' | 'subsea' | 'portal'
@@ -263,6 +263,7 @@ export interface GameState {
   fareBook?: import('./fares.ts').FareBook
   projects?: import('./projects.ts').ProjectRecord[]
   borderNetwork?: import('./borderAccounts.ts').BorderNetwork
+  borderChallenges?: Partial<Record<import('./borderChallenges.ts').BorderChallengeId, import('./borderChallenges.ts').BorderChallengeProgress>>
   version: number
   cityId: string
   mode: Mode

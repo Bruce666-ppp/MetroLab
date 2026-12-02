@@ -7,7 +7,7 @@ import { nearestOnTrack, pieceTangent, trackLength, trackStraight } from '../eng
 import type { GameState, Line, LineBranch, LineDesign, Point, TrackMethod, TurnoutLocation } from '../engine/types.ts'
 
 export type Tool = 'select' | 'station' | 'line' | 'move' | 'modify' | 'demolish' | 'connect'
-export type Selection = { type: 'station' | 'line' | 'train' | 'district' | 'track'; id: string } | undefined
+export type Selection = { type: 'station' | 'line' | 'train' | 'district' | 'track' | 'gateway'; id: string } | undefined
 export interface ControlSelection { key: string; index: number }
 export interface ConstructionConnection {
   point: Point

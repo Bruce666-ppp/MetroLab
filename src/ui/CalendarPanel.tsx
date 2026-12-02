@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { borderTotals } from '../engine/borderAccounts.ts'
 import { DAY } from '../engine/calendar.ts'
 import type { CalendarProgress } from '../engine/calendarAdvance.ts'
 import { historicEvents } from '../engine/hkHistory.ts'
@@ -88,6 +89,11 @@ function ReportRows({ game, report, previous }: { game: GameState; report: Opera
     ['station.exited', report.stationTotals ? people(report.stationTotals.exits) : '—'],
     ['station.boardingDenied', report.stationTotals ? people(report.stationTotals.denials) : '—'],
   ]
+  if (report.border) {
+    const border = borderTotals(report.border)
+    rows.push(['border.clearances', people(border.crossed)], ['border.rail', people(border.rail)],
+      ['border.fares', money(border.fares)], ['border.unmet', people(border.lost)])
+  }
   const accounts: [string, number][] = [
     ['operations.purchase', totals.fleetCapital], ['calendar.trackCapital', totals.trackCapital],
     ['calendar.stationCapital', totals.stationCapital], ['calendar.demolitionCapital', totals.demolitionCapital],

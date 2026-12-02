@@ -1,4 +1,6 @@
 import { citiesList } from './city.ts'
+import { borderFilters, borderLayers } from './borderAccounts.ts'
+import type { BorderFilter } from './borderAccounts.ts'
 import { DAY, LEGACY_EPOCH } from './calendar.ts'
 import { reviewFleet } from './fleetPlanning.ts'
 import { headAnchor, legacyTrack, tailAnchor } from './alignment.ts'
@@ -20,7 +22,7 @@ import type { ConstructionWorks, GameState, Layer, Line, Point, TrackSection, Tr
 export const SAVE_KEY = 'metrolab.save'
 export const SETTINGS_KEY = 'metrolab.settings'
 export const layers: Layer[] = ['standard', 'population', 'employment', 'activity', 'demand', 'od', 'coverage', 'stationFlow',
-  'flow', 'congestion', 'unmet', 'accessibility', 'trains', 'engineering']
+  'flow', 'congestion', 'unmet', 'accessibility', 'trains', 'engineering', ...borderLayers]
 export type Locale = 'en' | 'zh-HK'
 export const graphicsQualities = ['low', 'medium', 'high', 'ultra'] as const
 export type GraphicsQuality = typeof graphicsQualities[number]
@@ -31,6 +33,7 @@ export interface Settings {
   view?: 'city' | 'plan'
   graphics?: GraphicsQuality
   monitor?: boolean
+  borderFilter?: BorderFilter
 }
 export interface SaveSlot { savedAt: string; game: GameState; planning?: unknown }
 
@@ -52,6 +55,7 @@ export function getSettings(storage: StorageIO, browserLanguage?: string): Setti
       ...(value.view === 'city' || value.view === 'plan' ? { view: value.view } : {}),
       ...(graphicsQualities.includes(value.graphics) ? { graphics: value.graphics as GraphicsQuality } : {}),
       ...(typeof value.monitor === 'boolean' ? { monitor: value.monitor } : {}),
+      ...(borderFilters.includes(value.borderFilter) ? { borderFilter: value.borderFilter as BorderFilter } : {}),
     }
   } catch {
     return defaults

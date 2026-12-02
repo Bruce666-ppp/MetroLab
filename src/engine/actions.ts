@@ -1,5 +1,7 @@
 import { getCity } from './city.ts'
 import { allTrack, headAnchor, openEndOf, tailAnchor } from './alignment.ts'
+import { challengeIds } from './borderChallenges.ts'
+import type { BorderChallengeId } from './borderChallenges.ts'
 import { buyRollingStock, canAfford, HKD, initialFare, interchangePrice, measurePieces, salvage, spendCapital, trainPrice, trainRefund, upgradePrice } from './economy.ts'
 import { activeFare, validFarePolicy } from './fares.ts'
 import type { FarePolicy } from './fares.ts'
@@ -45,6 +47,7 @@ export type Action =
   | { type: 'headway'; id: string; headway: number }
   | { type: 'fare'; id: string; fare: number }
   | { type: 'setFarePolicy'; policy: FarePolicy }
+  | { type: 'trackBorderChallenge'; id: BorderChallengeId; tracking: boolean }
   | { type: 'configureOperations'; id: string; mode: LineOperations['mode']; settings: OperatingSettings; fare?: number }
   | { type: 'service'; id: string; running: boolean }
   | { type: 'setTrainActive'; id: string; active: boolean }
@@ -608,6 +611,13 @@ export function applyAction(current: GameState, action: Action): Result {
       const procurement = game.lines.reduce((total, line) => total + reviewFleet(game, line, true), 0)
       const result = finish()
       return result.game && procurement ? { ...result, procurement } : result
+    }
+    case 'trackBorderChallenge': {
+      if (!game.hongKong || !challengeIds.includes(action.id)) return { error: 'notFound' }
+      const progress = game.borderChallenges ??= {}
+      if (action.tracking && !progress[action.id]) progress[action.id] = { enrolledAt: game.minute }
+      else if (!action.tracking && !progress[action.id]?.completedAt) delete progress[action.id]
+      return finish()
     }
     case 'configureOperations': {
       const line = game.lines.find((entry) => entry.id === action.id)

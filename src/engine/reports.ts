@@ -1,5 +1,6 @@
 import { calendarDate, DAY, dateKey } from './calendar.ts'
 import { addBorderReport } from './borderAccounts.ts'
+import { finishBorderChallenges } from './borderChallenges.ts'
 import { blankTotals } from './economy.ts'
 import { observeProjects } from './projects.ts'
 import { satisfactionBook } from './satisfaction.ts'
@@ -141,6 +142,7 @@ export function rememberDay(game: GameState, record: OperatingReport) {
   const satisfactionDays = rated ? [...(game.operatingBook?.satisfactionDays ?? []).slice(-29),
     { minute: record.from, count: rated.count, score: rated.score }] : game.operatingBook?.satisfactionDays
   game.operatingBook = { ...game.operatingBook, periods, previous, ...(satisfactionDays ? { satisfactionDays } : {}) }
+  finishBorderChallenges(game, periods.month ?? record)
 }
 
 export function operatingReport(game: GameState, period: ReportPeriod) {

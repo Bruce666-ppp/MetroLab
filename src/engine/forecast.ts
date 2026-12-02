@@ -6,7 +6,7 @@ import { addCalendarMonths, calendarDayType, DAY, TICK } from './calendar.ts'
 import { blankTotals } from './economy.ts'
 import { activeFare } from './fares.ts'
 import type { FareMode, FarePolicy } from './fares.ts'
-import { reviewFleet } from './fleetPlanning.ts'
+import { previewFleet, reviewFleet } from './fleetPlanning.ts'
 import { historicalProfile } from './hkHistory.ts'
 import { quoteBranch, quoteLine } from './planning.ts'
 import { captureProject, projectCapital } from './projects.ts'
@@ -106,12 +106,17 @@ function prepareDay(source: GameState, minute: number) {
 
 function serviceIntervals(game: GameState) {
   const plans = game.lines.flatMap(({ operations }) => operations?.plan ? [operations.plan] : [])
+  const requiredFleet = game.lines.reduce((sum, line) => {
+    const ops = line.operations
+    const suggestion = ops?.mode === 'manual' && ops.plan ? previewFleet(game, line, { ...ops.settings, fleet: undefined }) : undefined
+    return sum + (suggestion?.required ?? ops?.plan?.required ?? 0)
+  }, 0)
   const intervals = (band: 'morning' | 'midday') => {
     const values = plans.flatMap((plan) => plan.duties.flatMap((duty) => duty.bands[band].interval ?? []))
     return values.length ? values.reduce((total, minutes) => total + minutes, 0) / values.length : undefined
   }
   const peakInterval = intervals('morning'), offPeakInterval = intervals('midday')
-  return { fleet: game.trains.filter((train) => !train.retiring).length, requiredFleet: plans.reduce((total, plan) => total + plan.required, 0),
+  return { fleet: game.trains.filter((train) => !train.retiring).length, requiredFleet,
     ...(peakInterval === undefined ? {} : { peakInterval }), ...(offPeakInterval === undefined ? {} : { offPeakInterval }) }
 }
 

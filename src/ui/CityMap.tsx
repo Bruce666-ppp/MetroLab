@@ -3,6 +3,10 @@ import type { PointerEvent as ReactPointerEvent } from 'react'
 import { Building2, Compass, Hand, Layers3, Map as MapIcon, Minus, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getCity, districtAt, minuteOfDay, populationOf } from '../engine/city.ts'
+import { borderFilters, isBorderLayer } from '../engine/borderAccounts.ts'
+import type { BorderFilter } from '../engine/borderAccounts.ts'
+import type { GatewayId } from '../engine/borderHistory.ts'
+import { operatingReport } from '../engine/reports.ts'
 import { relocationQuote } from '../engine/actions.ts'
 import { allTrack, openEndOf, sectionKey } from '../engine/alignment.ts'
 import { canAfford, HKD } from '../engine/economy.ts'
@@ -25,6 +29,7 @@ import { movingService } from '../engine/servicePlan.ts'
 import type { networkReach } from '../engine/analytics.ts'
 import { AnimatedTrain } from './AnimatedTrain.tsx'
 import { BaseMap, layerColors } from './BaseMap.tsx'
+import { BorderFlowLayer, BorderMarks } from './BorderMap.tsx'
 import { cartography } from './cartography.ts'
 import { DrawControls, EngineeringLegend, MethodSelector } from './Engineering.tsx'
 import { curveRadiusText, gameMoney, lineCode, lineLabel, number, stationLabel, stationNameAt, trainCode } from './format.ts'
@@ -46,6 +51,9 @@ interface Props {
   reach: ReturnType<typeof networkReach>
   layer: Layer
   setLayer: (layer: Layer) => void
+  borderFilter?: BorderFilter
+  setBorderFilter?: (filter: BorderFilter) => void
+  pickGateway?: (id: GatewayId) => void
   flat: boolean
   quality: GraphicsQuality
   stats?: PerformanceStats
@@ -121,15 +129,21 @@ function TurnoutPreview({ quote, scale, color }: { quote: LineQuote; scale: numb
 export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLayer, flat, quality, stats, speed, toggleView, tool, selected, draft, draftQuote, insertionPoint,
   focusPoint, demolitionTarget, throughPreview, editPlan, discardDraft, applySection, resumeDraft,
   stationMethod, setStationMethod, clickMap, addStop, chooseDraftLine, changeBuildType, commitLine, cancelDraft, smooth, toggleControl, setDraftPlacement,
-  draftMethod, scheduleDraft }: Props) {
+  draftMethod, scheduleDraft, borderFilter = 'all', setBorderFilter, pickGateway }: Props) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage ?? 'en'
   const city = getCity(game.cityId)
   const hongKong = Boolean(city.hongKong)
-  const mapLayers = hongKong ? layers : layers.filter((layer) => !['employment', 'activity', 'od', 'flow', 'stationFlow', 'unmet', 'trains'].includes(layer))
+  const mapLayers = hongKong ? layers : layers.filter((layer) => !isBorderLayer(layer) &&
+    !['employment', 'activity', 'od', 'flow', 'stationFlow', 'unmet', 'trains'].includes(layer))
   const layer = mapLayers.includes(savedLayer) ? savedLayer : 'standard'
+  const borderLayer = hongKong && isBorderLayer(layer) ? layer : undefined
+  const borderReport = useMemo(() => borderLayer && borderLayer !== 'borderGateways' && borderLayer !== 'borderCoverage' ?
+    borderFilter === 'all' ? game.hongKong?.border : operatingReport(game, 'month').border : undefined, [game, borderLayer, borderFilter])
   const hour = Math.floor(game.minute / 60)
   const analysisClock = useMemo(() => ({ calendarStart: game.calendarStart, minute: hour * 60 }), [game.calendarStart, hour])
+  const halfHour = Math.floor(game.minute / 30)
+  const gatewayClock = useMemo(() => ({ calendarStart: game.calendarStart, minute: halfHour * 30 }), [game.calendarStart, halfHour])
   const maximumZoom = hongKong ? 13 : 3.8
   const viewport = useRef<HTMLDivElement>(null)
   const svg = useRef<SVGSVGElement>(null)
@@ -767,6 +781,8 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
       </g>}
       {!hongKong && selected?.type === 'district' && <path pointerEvents="none" d={districts.find((area) => area.id === selected.id)?.land}
         fill="#2c8c76" fillOpacity="0.09" stroke="#2b7c6d" strokeDasharray="6 4" strokeWidth="2" />}
+      {borderLayer && <BorderFlowLayer layer={borderLayer} report={borderReport} filter={borderFilter} stations={game.stations}
+        access={reach.active} bounds={viewBounds} scale={scale} moving={moving}/>}
       <g className="rail-overlay" pointerEvents="none">
         {builtControls.map(({ point, section, control }) => <rect key={section.id + control.key + control.index}
           x={point.x - 3.5 / scale} y={point.y - 3.5 / scale} width={7 / scale} height={7 / scale}
@@ -954,6 +970,8 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
           left: (box.left - left) * scale, right: (box.right - left) * scale,
           top: (box.top - top) * scale, bottom: (box.bottom - top) * scale,
         })) : undefined} focus={setFocusedStation} activate={activateStation}/>
+      {hongKong && pickGateway && <BorderMarks game={gatewayClock} bounds={viewBounds} scale={scale} night={night > 0}
+        selected={selected?.type === 'gateway' ? selected.id : undefined} interact={tool === 'select'} pick={pickGateway}/>}
     </svg>
 
     <div className="map-layer-control">
@@ -966,19 +984,27 @@ export function CityMap({ game, stationNetwork, reach, layer: savedLayer, setLay
         {flat ? <MapIcon size={16}/> : <Building2 size={16}/>}<span>{t(flat ? 'map.planView' : 'map.cityView')}</span>
       </button>
     </div>
+    {borderLayer && !['borderGateways', 'borderCoverage'].includes(borderLayer) && <label className="map-border-filter">
+      <span>{t('border.mapFilter')}</span>
+      <select value={borderFilter} onChange={(event) => setBorderFilter?.(event.target.value as BorderFilter)}>
+        {borderFilters.map((option) => <option key={option} value={option}>{t('border.filter.' + option)}</option>)}
+      </select>
+    </label>}
     {hongKong && <div className={'map-sources' + (draft ? ' above-draw' : '')}>
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>
       <a href={import.meta.env.BASE_URL + 'data/hong-kong/attribution.html'} target="_blank" rel="noreferrer">{t('hk.attribution')}</a>
     </div>}
     {hongKong && tool === 'station' && !insertionPoint && <div className="station-method"><MethodSelector value={stationMethod} change={setStationMethod}/></div>}
     <div className="map-mapkey">
-      {layer === 'engineering' ? <EngineeringLegend hongKong={hongKong}/> : layer === 'standard' || layer === 'trains' ? <div className="map-scale" aria-hidden="true">
+      {layer === 'engineering' ? <EngineeringLegend hongKong={hongKong}/> : borderLayer === 'borderGateways' || borderLayer === 'borderCoverage' ||
+        layer === 'standard' || layer === 'trains' ? <div className="map-scale" aria-hidden="true">
         <span style={{ width: scaleDistance * scale }}>{t('map.meters', { value: unitsToMeters(scaleDistance) })}</span>
       </div> : <div className="layer-key" style={{ '--layer-color': chartColor } as React.CSSProperties}>
         <span>{t('map.low')}</span><i /><span>{t('map.high')}</span>
       </div>}
       {hongKong && ['population', 'employment', 'activity', 'demand', 'od', 'trains', 'coverage', 'flow'].includes(layer) &&
         <span className="layer-caption">{t('hk.legend.' + layer)}</span>}
+      {borderLayer && <span className="layer-caption">{t('border.legend.' + borderLayer)}</span>}
       <span className="pan-tip"><Hand size={13} />{t('map.panTip')}</span>
     </div>
     <div className="map-navigation">

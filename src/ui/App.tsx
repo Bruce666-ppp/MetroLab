@@ -31,6 +31,9 @@ import { AdvanceDialog, AdvanceReportDialog, CalendarReports } from './CalendarP
 import { Footer, Header, Indicators, ModeMenu, Tools } from './Chrome.tsx'
 import { ConfirmDialog, HelpDialog, SettingsDialog } from './Dialogs.tsx'
 import { FarePanel } from './FarePanel.tsx'
+import { BorderAnalytics, GatewayPanel } from './BorderPanel.tsx'
+import { borderGateways } from '../engine/borderHistory.ts'
+import type { GatewayId } from '../engine/borderHistory.ts'
 import { ConstructionForecastDialog, OpeningForecast, ProjectHistory, ProjectReportDialog } from './ProjectPanel.tsx'
 import type { OpeningRequest } from './ProjectPanel.tsx'
 import type { ForecastRequest } from './ForecastPanel.tsx'
@@ -988,6 +991,11 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   const stationNode = selection?.type === 'station' ? stationNetwork.get(selection.id) : undefined
   const station = stationNode?.station
   const train = selection?.type === 'train' ? game.trains.find((entry) => entry.id === selection.id) : undefined
+  const gateway = selection?.type === 'gateway' ? borderGateways.find((gate) => gate.id === selection.id) : undefined
+  function pickGateway(id: GatewayId, locate = false) {
+    pick({ type: 'gateway', id })
+    if (locate) setFocusPoint({ ...borderGateways.find((gate) => gate.id === id)!.point })
+  }
   const showTabs = playing || Boolean(selection)
   const showHint = playing && tool !== 'select'
   const showDraft = draft && draftQuote && (tool === 'line' || tool === 'modify' || tool === 'select' && !selection)
@@ -1014,6 +1022,8 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
         <CityMap key={session} game={game} stationNetwork={stationNetwork} reach={reach} layer={settings.layer} tool={tool} speed={speed}
           quality={settings.graphics ?? 'high'} stats={settings.monitor ? performanceStats.current : undefined}
           setLayer={(layer) => setSettings((value) => ({ ...value, layer }))} selected={selection}
+          borderFilter={settings.borderFilter} setBorderFilter={(filter) => setSettings((value) => ({ ...value, borderFilter: filter }))}
+          pickGateway={(id) => pickGateway(id)}
           flat={settings.view === 'plan'} toggleView={() => setSettings((value) =>
             ({ ...value, view: value.view === 'plan' ? 'city' : 'plan' }))}
           draft={draft} draftQuote={draftQuote} insertionPoint={insertion?.point}
@@ -1057,7 +1067,9 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
         <div className="inspector-body">
           {tab === 'analytics' && showTabs ? <><AnalyticsPanel game={game} metrics={metrics}/>
               {playing && game.hongKong && <><FarePanel game={game} apply={(command) => !!action(command)} onPreview={() => setRate(0)}/>
-                <SatisfactionPanel game={game} focus={satisfactionFocus}/><ProjectHistory game={game} open={setProjectReport}/></>}
+                <SatisfactionPanel game={game} focus={satisfactionFocus}/><ProjectHistory game={game} open={setProjectReport}/>
+                <BorderAnalytics game={game} find={(id) => pickGateway(id, true)}
+                  track={(id, tracking) => { act({ type: 'trackBorderChallenge', id, tracking }) }}/></>}
               <CalendarReports game={game} openLast={() => showReport(true)} focus={(point) => setFocusPoint({ ...point })}/></>
             : tool === 'connect' ? <ThroughPanel game={game} value={connection} keep={keepLine} change={changeConnection}
               setKeep={setKeepLine} quote={through} physical={physical} submit={submitConnection}/>
@@ -1132,6 +1144,8 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
                 action: () => { if (act({ type: 'sellTrain', id: train.id })) selectLine(train.lineId) },
               })}/>
             : selection?.type === 'district' ? <DistrictPanel game={game} reach={reach} id={selection.id} back={back}/>
+            : gateway ? <GatewayPanel game={game} id={gateway.id} active={reach.active} back={back}
+              focus={() => setFocusPoint({ ...gateway.feeder })}/>
             : playing ? <NetworkOverview game={game} network={stationNetwork} metrics={metrics} guidance={settings.guides}
               create={() => beginLine()} pickLine={selectLine} pickStation={selectStation} start={() => setRate(1)}/>
             : <ModeMenu save={save} choose={choose} resume={resume} game={game} selectLine={(entry) => selectLine(entry.id)}/>}

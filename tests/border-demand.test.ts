@@ -3,10 +3,12 @@ import test from 'node:test'
 import { applyAction } from '../src/engine/actions.ts'
 import { networkReach, gameMetrics } from '../src/engine/analytics.ts'
 import { borderTotals } from '../src/engine/borderAccounts.ts'
+import { borderChallenges, finishBorderChallenges } from '../src/engine/borderChallenges.ts'
 import { borderConnections, borderEstimate } from '../src/engine/borderDemand.ts'
 import { borderGateways } from '../src/engine/borderHistory.ts'
 import { activeFare, defaultFarePolicy } from '../src/engine/fares.ts'
 import { loadGame, saveGame } from '../src/engine/save.ts'
+import { dayReport } from '../src/engine/reports.ts'
 import { advanceGame, newGame } from '../src/engine/simulation.ts'
 import type { GameState, Point } from '../src/engine/types.ts'
 
@@ -70,4 +72,20 @@ test('an actual feeder transfers cross-boundary riders, charges one network fare
   saveGame(storage, after)
   assert.deepEqual(loadGame(storage)?.game.borderNetwork, after.borderNetwork)
   assert.deepEqual(loadGame(storage)?.game.hongKong?.border, after.hongKong?.border)
+})
+
+test('optional challenges follow the date and saved railway activity', () => {
+  const game = start('2023-02-06')
+  assert.equal(game.borderChallenges, undefined)
+  const available = borderChallenges(game, dayReport(game))
+  assert.ok(available.some((challenge) => challenge.id === 'recovery'))
+  assert.ok(available.some((challenge) => challenge.id === 'connection'))
+  const tracked = applyAction(game, { type: 'trackBorderChallenge', id: 'connection', tracking: true }).game!
+  assert.equal(tracked.borderChallenges?.connection?.enrolledAt, tracked.minute)
+  const report = dayReport(tracked, tracked.minute + 1440)
+  const values = borderTotals(undefined)
+  report.border = { loWuRail: { inbound: { all: { ...values, crossed: 100, rail: 70 } } } }
+  finishBorderChallenges(tracked, report)
+  assert.equal(tracked.borderChallenges?.connection?.completedAt, report.to)
+  assert.equal(borderChallenges(start('2021-02-06'), dayReport(start('2021-02-06'))).length, 0)
 })

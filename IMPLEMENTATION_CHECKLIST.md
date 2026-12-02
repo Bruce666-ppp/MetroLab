@@ -61,5 +61,5 @@ An item is complete after implementation and its stated validation. The working 
 - [x] Quote planned works and opening vehicles. Forecast 1, 3, 12 and 60 months. Preserve the first operating report and compare actual results.
 - [x] Verify Lo Wu and Lok Ma Chau road and railway milestones, historical volumes, restrictions, reopening and source provenance.
 - [x] Allocate timed cross-boundary OD through finite-capacity gateways and actual rail or alternative modes. Conserve local population and avoid double counting.
-- [ ] Add visible gateway access, directional flows, operational layers, period reports and optional challenges.
+- [x] Add visible gateway access, directional flows, operational layers, period reports and optional challenges.
 - [ ] Recheck migration, both locales, recorded browser operations, frame performance and the published build.
