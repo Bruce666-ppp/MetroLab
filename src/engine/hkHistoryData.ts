@@ -1,3 +1,5 @@
+import { borderDates, borderSources } from './borderHistory.ts'
+
 // Census controls. Yau Tsim and Mong Kok are combined before the district merger.
 // Source and comparability notes are in docs/HONG-KONG-HISTORY.md.
 export const councils = ['Southern', 'Wan Chai', 'Central and Western', 'Eastern', 'Yau Tsim Mong', 'Kwun Tong',
@@ -57,6 +59,8 @@ export const events: readonly HistoricalEvent[] = [
   { id: 'hospital', date: '1984-04-30', source: 'https://www3.ha.org.hk/ntec/clusterreport/Cluster_Report_2014_15.pdf#page=59', zone: '271' },
   { id: 'newTownIntake', date: '1988-01-01', yearOnly: true, source: landWorks + 'e1-tseung-kwan-o-new-town/index.html', zone: '297' },
   { id: 'eastRoad', date: '1989-09-21', source: 'https://www.info.gov.hk/gia/general/199809/16/0916192.htm', zone: '297' },
+  { id: 'borderCargo', date: borderDates.roadCargo, source: borderSources.road, zone: '260' },
+  { id: 'borderRoad', date: borderDates.roadPassengers, source: borderSources.road, zone: '260' },
   { id: 'university', date: '1991-10-10', source: 'https://seng.hkust.edu.hk/node/6997', zone: '297' },
   { id: 'tinShuiWai', date: '1992-01-01', yearOnly: true, source: 'https://www.nentnda.gov.hk/textonly/sim/Summary3_Chi_.pdf#page=31', zone: '260' },
   { id: 'westRoad', date: '1997-04-30', source: 'https://www.info.gov.hk/archive/napco/p-harcross.html', zone: '251S' },
@@ -68,12 +72,17 @@ export const events: readonly HistoricalEvent[] = [
   { id: 'trainK', ...rollingStockDates.k },
   { id: 'sars', date: '2003-03-01', monthOnly: true, source: 'https://www.mtr.com.hk/archive/corporate/en/investor/sec/2003_form6k.htm' },
   { id: 'kowloonLand', date: '2003-06-30', yearOnly: true, source: landWorks + 's1-west-kowloon-reclamation/index.html', zone: '251S' },
+  { id: 'borderIndividual', date: borderDates.individualVisits, source: borderSources.visits, zone: '271' },
   { id: 'disney', date: '2005-09-12', source: 'https://hkcorporate.hongkongdisneyland.com/about/our-company/milestones.html', zone: '251S' },
+  { id: 'borderSpur', date: borderDates.spur, source: borderSources.spur, zone: '260' },
   { id: 'recession', date: '2009-01-01', yearOnly: true, source: 'https://www.info.gov.hk/gia/general/201002/24/P201002240107.htm' },
   { id: 'trainC', ...rollingStockDates.c },
   { id: 'kaiTak', date: '2013-06-01', monthOnly: true, source: 'https://www.info.gov.hk/gia/general/201405/07/P201405070317.htm', zone: '286' },
   { id: 'crossBorder', date: '2018-09-23', source: 'https://www.info.gov.hk/gia/general/202303/29/P2023032900388.htm', zone: '251S' },
   { id: 'borderRestrictions', date: '2020-02-04', source: 'https://www.info.gov.hk/gia/general/202002/05/P2020020500793.htm', zone: '271' },
   { id: 'trainQ', ...rollingStockDates.q },
-  { id: 'borderReopening', date: '2023-02-06', source: 'https://www.info.gov.hk/gia/general/202302/06/P2023020600389p.htm', zone: '251S' },
+  { id: 'borderSpurReturn', date: borderDates.spurReturn, source: borderSources.spurReturn, zone: '260' },
+  { id: 'borderReopening', date: borderDates.fullReturn, source: borderSources.fullReturn, zone: '271' },
+  { id: 'borderMultipleEntry', date: borderDates.multipleEntry, source: borderSources.multipleEntry, zone: '271' },
+  { id: 'borderHuanggang', date: borderDates.huanggang, source: borderSources.huanggang, zone: '260' },
 ] as const

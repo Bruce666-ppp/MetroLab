@@ -1,4 +1,5 @@
 import { addCalendarMonths, calendarDayType, DAY } from './calendar.ts'
+import { borderProfile } from './borderHistory.ts'
 import { historicalProfile } from './hkHistory.ts'
 import { demandWindows } from './hongKongDemand.ts'
 import { nextProjectClose } from './projects.ts'
@@ -64,7 +65,8 @@ function sampleKey(game: GameState) {
   if (nextProjectClose(game) < tomorrow.minute) return
   const profile = historicalProfile(game).key
   const works = workSignature(game)
-  if (historicalProfile(tomorrow).key !== profile || workSignature(tomorrow) !== works) return
+  const border = borderProfile(game).key
+  if (historicalProfile(tomorrow).key !== profile || workSignature(tomorrow) !== works || borderProfile(tomorrow).key !== border) return
   if (game.lines.some(({ operations }) => operations?.mode === 'auto' && operations.reviewAt !== undefined &&
     operations.reviewAt <= tomorrow.minute) || game.trains.some((train) => train.retiring || train.reassign)) return
   const fleet = game.trains.map((train) => [train.id, train.routeId, train.loopDirection, train.active, train.reserve, train.capacity, train.speed]).join('|')
@@ -74,7 +76,7 @@ function sampleKey(game: GameState) {
       [duty.key, ...demandWindows.map((period) => [duty.bands[period].trains, duty.bands[period].interval])])] : []
   })
   return profile + ':' + calendarDayType(game, true) + ':' + calendarDayType({ ...game, minute: game.minute - DAY }, true) +
-    ':' + works + ':' + JSON.stringify(plans) + ':' + fleet
+    ':' + border + ':' + works + ':' + JSON.stringify(plans) + ':' + fleet
 }
 
 /** Samples exact operating days by historical profile and day type, then replays

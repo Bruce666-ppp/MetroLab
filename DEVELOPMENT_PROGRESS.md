@@ -49,4 +49,5 @@ Use [the implementation checklist](IMPLEMENTATION_CHECKLIST.md) to resume from t
 - Targeted checks cover historic purchasing power, fare sensitivity, transfer meters, report rollover and localized save round-trips. Cross-border markets and the construction forecast follow in separate checkpoints.
 - Construction review runs the same validated command in an isolated forecast, records the marine premium and opening fleet, and separates project cash flow from operating net. One, three, twelve and sixty months are available. The first month uses exact calendar endpoints and records representative days when fast-forward replays them.
 - The targeted construction and operating checks passed 19 tests. These included capital reconciliation, a working harbour service projection, exact month-end capture and save round-trip. Browser and release checks remain pending.
+- Shenzhen corridor controls distinguish cargo, road passenger opening, Spur Line opening and the two 2023 reopening stages. They include the 2026 Huanggang move and cited volumes. All 10 historical and save checks passed. Runtime cross-boundary allocation follows in the next checkpoint.
 

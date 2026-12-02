@@ -753,7 +753,14 @@
       "crossBorder": "West Kowloon cross-boundary rail opens",
       "borderRestrictions": "Border control points suspend passenger service",
       "trainQ": "Q-Train enters service",
-      "borderReopening": "Normal cross-boundary travel resumes"
+      "borderReopening": "Normal cross-boundary travel resumes",
+      "borderCargo": "Lok Ma Chau cargo clearance opens",
+      "borderRoad": "Lok Ma Chau passenger clearance opens",
+      "borderIndividual": "Individual visits extend to Shenzhen",
+      "borderSpur": "Lok Ma Chau Spur Line opens",
+      "borderSpurReturn": "Spur Line reopens with quotas",
+      "borderMultipleEntry": "Multiple-entry visits resume",
+      "borderHuanggang": "New Huanggang Port opens"
     },
     "eventEffects": {
       "newTownFirst": "Sha Tin and Tuen Mun began absorbing urban population. Their growing populations add feeder trips to Kowloon.",
@@ -782,7 +789,14 @@
       "crossBorder": "Cross-boundary visitor and business trips increase through the West Kowloon feeder.",
       "borderRestrictions": "Modelled cross-boundary trips drop during the restrictions.",
       "trainQ": "The fleet catalogue adds the eight-car Q-Train.",
-      "borderReopening": "The boundary feeder recovers to its normal modelled activity."
+      "borderReopening": "Lo Wu and the road crossing resume passenger clearance. Spur Line quotas end.",
+      "borderCargo": "The road control point begins clearing freight vehicles.",
+      "borderRoad": "The western road feeder starts serving passengers.",
+      "borderIndividual": "The shopping and visitor shares of Shenzhen demand increase.",
+      "borderSpur": "A second rail crossing serves the western feeder from 16:00.",
+      "borderSpurReturn": "Limited passenger clearance resumes via the Lok Ma Chau rail feeder.",
+      "borderMultipleEntry": "Shenzhen visitor demand increases in the model.",
+      "borderHuanggang": "The new passenger port replaces the older road clearance and increases western corridor volumes."
     },
     "gateway": {
       "shaTin": "Sha Tin",

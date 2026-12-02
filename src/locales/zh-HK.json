@@ -752,7 +752,14 @@
       "crossBorder": "西九龍跨境鐵路開通",
       "borderRestrictions": "口岸暫停部分旅客通關服務",
       "trainQ": "Q-Train 投入服務",
-      "borderReopening": "全面恢復正常通關"
+      "borderReopening": "全面恢復正常通關",
+      "borderCargo": "落馬洲貨運通關啟用",
+      "borderRoad": "落馬洲公路旅檢啟用",
+      "borderIndividual": "個人遊擴展至深圳",
+      "borderSpur": "落馬洲鐵路支線開通",
+      "borderSpurReturn": "落馬洲支線限額復通",
+      "borderMultipleEntry": "恢復一簽多行",
+      "borderHuanggang": "新皇崗口岸開通"
     },
     "eventEffects": {
       "newTownFirst": "沙田和屯門開始吸納市區人口。人口增長逐步帶動往返九龍的接駁出行。",
@@ -781,7 +788,14 @@
       "crossBorder": "經西九龍接駁點的跨境訪客及商務需求增加。",
       "borderRestrictions": "出入境限制期間，模擬跨境旅程大幅減少。",
       "trainQ": "列車目錄加入八卡編組的 Q-Train。",
-      "borderReopening": "跨境接駁點回復平常的模擬出行水平。"
+      "borderReopening": "羅湖及公路口岸恢復旅檢，落馬洲支線取消限額。",
+      "borderCargo": "公路管制站開始處理貨運車輛。",
+      "borderRoad": "西面公路口岸開始接待旅客。",
+      "borderIndividual": "深圳出發的旅遊及購物出行比重上升。",
+      "borderSpur": "第二個鐵路口岸在下午四時開始接待旅客。",
+      "borderSpurReturn": "落馬洲鐵路口岸恢復有限額的旅客通關。",
+      "borderMultipleEntry": "模擬的深圳訪港旅遊需求上升。",
+      "borderHuanggang": "新口岸接替舊公路旅檢，西面走廊的通行量上升。"
     },
     "gateway": {
       "shaTin": "沙田",

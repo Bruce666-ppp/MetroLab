@@ -1,4 +1,5 @@
 import { applyAction } from './actions.ts'
+import { borderProfile } from './borderHistory.ts'
 import type { Action } from './actions.ts'
 import { addCalendarMonths, calendarDayType, DAY, TICK } from './calendar.ts'
 import { blankTotals } from './economy.ts'
@@ -117,7 +118,7 @@ function sampleDates(game: GameState, start: number, end: number) {
   for (let minute = Math.floor(start / DAY) * DAY; minute < end; minute += DAY) {
     const civilDay = { ...game, minute }
     const days = (Math.min(end, minute + DAY) - Math.max(start, minute)) / DAY
-    const key = [historicalProfile(civilDay).key, calendarDayType(civilDay, true), workSignature(civilDay)].join('|')
+    const key = [historicalProfile(civilDay).key, borderProfile(civilDay).key, calendarDayType(civilDay, true), workSignature(civilDay)].join('|')
     const sample = dates.get(key)
     if (sample) sample.days += days
     else dates.set(key, { minute, days })
