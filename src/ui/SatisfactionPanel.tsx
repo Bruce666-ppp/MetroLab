@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { getCity } from '../engine/city.ts'
+import { borderGateways } from '../engine/borderHistory.ts'
 import { fareRiders } from '../engine/fares.ts'
 import { operatingReport, previousOperatingReport, reportPeriods } from '../engine/reports.ts'
 import { satisfactionFactors, satisfactionScore } from '../engine/satisfaction.ts'
@@ -18,6 +19,16 @@ function readScope(book: SatisfactionBook | undefined, scope: Scope, id: string)
 }
 
 export function SatisfactionPanel({ game, focus }: { game: GameState; focus: number }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  return <details key={focus} className="section-methods satisfaction-panel" id="satisfaction-analysis" open={focus > 0 || undefined}
+    onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>{t('satisfaction.title')}</summary>
+    {(open || focus > 0) && <SatisfactionDetails game={game}/>}
+  </details>
+}
+
+function SatisfactionDetails({ game }: { game: GameState }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage ?? 'en'
   const [scope, setScope] = useState<Scope>('network')
@@ -27,7 +38,9 @@ export function SatisfactionPanel({ game, focus }: { game: GameState; focus: num
   const book = operatingReport(game, period).satisfaction
   const districtName = (id: string) => {
     const area = getCity(game.cityId).districts.find((district) => district.id === id)
-    return area ? districtLabel(area, t) : id.startsWith('@') ? t('calendar.gateway.' + id.slice(1), { defaultValue: id.slice(1) }) : id
+    const gate = borderGateways.find((entry) => '@' + entry.id === id)
+    return area ? districtLabel(area, t) : gate ? t('border.gateway.' + gate.id) :
+      id.startsWith('@') ? t('calendar.gateway.' + id.slice(1), { defaultValue: id.slice(1) }) : id
   }
   const options = scope === 'network' ? [] : scope === 'lines' ?
     game.lines.map((line) => [line.id, lineLabel(line, t, false, game)]) : scope === 'riders' ?
@@ -38,8 +51,7 @@ export function SatisfactionPanel({ game, focus }: { game: GameState; focus: num
   const score = satisfactionScore(slice)
   const previous = satisfactionScore(readScope(previousOperatingReport(game, period)?.satisfaction, scope, id))
   const daily = game.operatingBook?.satisfactionDays?.filter((day) => day.count >= 20).slice(-7) ?? []
-  return <details key={focus} className="section-methods satisfaction-panel" id="satisfaction-analysis" open={focus > 0 || undefined}>
-    <summary>{t('satisfaction.title')}</summary>
+  return <>
     <div className="operation-inputs">
       <label className="select-field">{t('satisfaction.scope')}
         <select value={scope} onChange={(event) => { setScope(event.target.value as Scope); setSelected('') }}>
@@ -71,5 +83,5 @@ export function SatisfactionPanel({ game, focus }: { game: GameState; focus: num
       <ul className="fare-history">{daily.map((day) => <li key={day.minute}>{dateLabel({ ...game, minute: day.minute }, locale)}
         {' · '}{scoreText(day.score / day.count)}</li>)}</ul>
     </details>}
-  </details>
+  </>
 }

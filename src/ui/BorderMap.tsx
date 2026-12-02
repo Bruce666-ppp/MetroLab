@@ -71,9 +71,9 @@ export const BorderFlowLayer = memo(function BorderFlowLayer({ layer, report, fi
     return Object.entries(totals.zones).filter(([, count]) => count > 0).sort(([, a], [, b]) => b - a)
   }, [layer, report, filter])
   return <g pointerEvents="none" aria-hidden="true" data-testid="border-layer" data-mode={layer}>
-    <defs>{borderDirections.map((way) => <marker key={way} id={'border-' + way} markerWidth={10 / scale} markerHeight={10 / scale}
+    <defs>{borderDirections.map((way) => <marker key={way} id={'border-' + way} markerWidth={15 / scale} markerHeight={15 / scale}
       markerUnits="userSpaceOnUse" viewBox="0 0 10 10" refX="8" refY="5" orient="auto">
-      <path d="M 1 1 L 9 5 L 1 9 Z" fill={directionColor[way]}/>
+      <path d="M 1 1 L 9 5 L 1 9 Z" fill={directionColor[way]} stroke="#fffdf2" strokeWidth=".65" strokeLinejoin="round"/>
     </marker>)}</defs>
     {layer === 'borderDemand' && areaMarks.map(([id, count]) => {
       const zone = zoneAt(id)
@@ -94,7 +94,7 @@ export const BorderFlowLayer = memo(function BorderFlowLayer({ layer, report, fi
           const control = { x: (from.x + to.x) / 2 + (inbound ? -28 : 28), y: (from.y + to.y) / 2 }
           return <path key={id + direction} data-testid="gateway-flow" data-trips={count} data-direction={direction}
             d={`M ${from.x} ${from.y} Q ${control.x} ${control.y} ${to.x} ${to.y}`} fill="none" stroke={directionColor[direction]}
-            strokeWidth={1.4 + Math.min(9, Math.sqrt(count) / 7)} vectorEffect="non-scaling-stroke" opacity=".64"
+            strokeWidth={1.4 + Math.min(6, Math.sqrt(count) / 8)} vectorEffect="non-scaling-stroke" opacity=".64"
             markerEnd={'url(#border-' + direction + ')'}/>
         }))}
       {layer === 'borderCoverage' && connected?.get(gate.id)?.map((entry) => {
@@ -117,7 +117,7 @@ export const BorderFlowLayer = memo(function BorderFlowLayer({ layer, report, fi
         {totals.peakLoad > 0 && <circle cx={gate.feeder.x} cy={gate.feeder.y} r={(11 + 19 * totals.peakLoad) / scale}
           fill="#e29b52" opacity=".45" stroke="#b67743" strokeWidth="2" vectorEffect="non-scaling-stroke"/>}
       </g>}
-      {layer === 'borderGateways' && inView(gate.feeder, bounds) && <text x={gate.feeder.x} y={gate.feeder.y - 10 / scale}
+      {layer === 'borderGateways' && inView(gate.feeder, bounds) && <text x={gate.feeder.x} y={gate.feeder.y + 21 / scale}
         textAnchor="middle" className="station-name" fontSize={11 / scale}>{t('border.feeder.' + gate.id)}</text>}
     </g>)}
   </g>

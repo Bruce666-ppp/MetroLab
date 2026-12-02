@@ -800,7 +800,7 @@ export function AnalyticsPanel({ game, metrics }: { game: GameState; metrics: Re
         [t('metric.waiting'), number(metrics.waiting, locale)], [t('metric.onboard'), number(metrics.onboard, locale)],
       ]}/>
       {game.hongKong ? <Rows entries={Object.entries(game.hongKong.alternatives).map(([mode, trips]) =>
-        [t('hk.mode.' + mode), number(trips, locale)])}/> : <>
+        [t('calendar.mode.' + mode), number(trips, locale)])}/> : <>
         <p className="small-hint">{t('analysis.servedInfo')}</p>
         <p className="small-hint">{t('analysis.unmetInfo')}</p>
       </>}

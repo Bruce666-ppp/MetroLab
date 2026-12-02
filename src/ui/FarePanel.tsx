@@ -58,7 +58,7 @@ export function FarePanel({ game, apply, onPreview }: { game: GameState; apply: 
     }}>
       <p className="small-hint">{t('fare.recommended', { fare: money(suggested.flat.cents) })}</p>
       <label className="select-field">{t('fare.modeLabel')}
-        <select value={draft.mode} onChange={(event) => setDraft({ ...draft, mode: event.target.value as FareMode })}>
+        <select aria-label={t('fare.modeLabel')} value={draft.mode} onChange={(event) => setDraft({ ...draft, mode: event.target.value as FareMode })}>
           {fareModes.map((mode) => <option key={mode} value={mode}>{t('fare.mode.' + mode)}</option>)}
         </select>
       </label>

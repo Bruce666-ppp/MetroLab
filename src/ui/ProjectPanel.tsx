@@ -26,7 +26,7 @@ function ProjectDetails({ game, project, prediction }: { game: GameState; projec
   const money = (value: number) => gameMoney(game, value, locale, false)
   const count = (value: number) => number(value, locale, 0)
   const minutes = (value?: number) => value === undefined ? '—' : t('common.minutes', { value: number(value, locale) })
-  const rate = (value: number) => percent(value, locale)
+  const rate = (value: number) => percent(value, locale, 2)
   const date = (minute: number) => dateLabel({ ...game, minute }, locale)
   const { capital, fleet } = project
   const report = prediction?.report

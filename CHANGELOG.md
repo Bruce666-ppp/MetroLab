@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02
+
+- Added network-wide flat, distance and progressive tariffs with historical defaults and a saved fare-policy history. Track distance and surcharges follow the completed paid journey across transfers.
+- Integrated affordability, observed passenger satisfaction and isolated fare previews with mode choice and fleet planning.
+- Added construction cost breakdowns, opening fleet budgets, four operating forecast horizons and first-month comparisons.
+- Added historically timed Lo Wu and Lok Ma Chau passenger flows, walkable metro connections, gate queues, directional map layers, period accounts and optional challenges.
+- Added schema 9 support and a browser scenario for construction, fares, border passengers, calendar advances and save restoration.
+
 ## 2026-12-01
 
 - Added paid automatic opening fleets, historical train models and compatible formations, spare trains, per-period schedules and adjustable operating plans.

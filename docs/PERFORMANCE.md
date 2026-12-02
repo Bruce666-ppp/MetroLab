@@ -105,3 +105,21 @@ The comparison uses the same Windows build 26200 machine with a Core Ultra 7 255
 Drag and zoom reused the Canvas surface in all three fixtures. Each drag still had an initial frame over 25 ms. In the 500-station running sample, mean Worker computation moved from 14.21 to 11.01 ms and P95 from 23.0 to 18.7 ms. It sent one full game state in 242 clock batches. Page heap after collection was 70.63 MiB before play and 73.64 MiB after play. The highest sampled heap before collection was 167.56 MiB.
 
 With `METROLAB_PERF_AUTO=1`, the same 500-station geography held 38 vehicles. Drag averaged 54.83 FPS and zoom averaged 60.00 FPS. The 46.01 seconds of active play averaged 58.65 FPS with a 17.05 ms mean, a 16.8 ms P95 and a 433.5 ms longest frame. Mean Worker computation was 10.22 ms and P95 was 19.0 ms. Page heap moved from 70.69 to 73.28 MiB after collection, with a highest interim sample of 193.62 MiB. The sustained runs measure short-session behaviour on these fixtures.
+
+## Fares and cross-border demand
+
+Measured on the same Windows and Chromium configuration and seven-line, 15-train fixture as the preceding table. The 100- and 300-station values come from the initial run of this upgrade. The 500-station values come from the release-candidate repeat with on-demand caching of alternative route costs.
+
+| Scenario | Core → current average FPS | Core → current mean frame time | Current P95 | Current longest frame |
+| --- | ---: | ---: | ---: | ---: |
+| 100 stations, drag | 54.52 → 53.55 | 18.34 → 18.67 ms | 16.8 ms | 333.3 ms |
+| 300 stations, drag | 53.00 → 50.21 | 18.87 → 19.92 ms | 16.8 ms | 533.4 ms |
+| 500 stations, drag | 53.50 → 53.66 | 18.69 → 18.63 ms | 16.8 ms | 333.3 ms |
+| 500 stations, rapid zoom | 60.00 → 60.00 | 16.67 → 16.67 ms | 16.8 ms | 17.1 ms |
+| 500 stations, plan and 2.5D switches | 57.93 → 56.90 | 17.26 → 17.58 ms | 16.8 ms | 116.6 ms |
+| 500 stations, station edit | 60.00 → 60.00 | 16.67 → 16.67 ms | 16.8 ms | 16.9 ms |
+| 500 stations, running through dusk | 60.00 → 59.94 | 16.67 → 16.68 ms | 16.8 ms | 33.6 ms |
+
+At 500 stations, the initial drag run was 47.17 FPS with one 583.3 ms interval. A second run measured 53.93 FPS and a 316.6 ms longest interval. These runs show the sensitivity of short drag samples to their first long frame. All zoom runs reported zero changes to the displayed Canvas surface dimensions.
+
+The final 31.55-second operating sample sent one full state in 245 Worker batches. Worker computation averaged 18.44 ms with a 35.7 ms P95, compared with 11.01 ms and 18.7 ms in the earlier core run. The slowest initial new-model batch was 267.2 ms and the repeat with lazy alternative-cost caching peaked at 144.1 ms. Page heap after collection was 71.15 MiB before play and 74.27 MiB after play. The highest interim sample was 126.01 MiB. These are short-session measurements on the tested fixture.

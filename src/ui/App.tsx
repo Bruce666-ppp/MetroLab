@@ -126,6 +126,16 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     setGame(next)
   }
 
+  function queueSavedForecasts(state: GameState, sessionId: number) {
+    queueOpeningForecast((requests) => {
+      const active = requests.filter((job) => job.session === sessionId && state.projects?.some((project) => project.id === job.request.project.id))
+      const resumed = (state.projects ?? []).flatMap((project) => project.forecastBasis && !project.forecast &&
+        !active.some((job) => job.request.project.id === project.id) ?
+        [{ session: sessionId, request: { kind: 'forecastOpening' as const, project, game: project.forecastBasis } }] : [])
+      return [...active, ...resumed]
+    })
+  }
+
   useEffect(() => () => advanceRun.current?.cancel(), [])
 
   function stopCalendarAdvance() {
@@ -385,6 +395,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     setRedoSize(pausedRedo.current.length)
     // Keep station IDs reserved if a player discards the redo branch.
     replaceGame({ ...next, nextId: Math.max(next.nextId, current.current.nextId) })
+    queueSavedForecasts(next, session)
     setSelection(undefined)
     setNotice({ key: redo ? 'service.redone' : 'notice.undone' })
   }
@@ -893,8 +904,8 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     replaceGame(next)
     setConstructionReview(undefined)
     setProjectReport(undefined)
-    queueOpeningForecast(active ? (next.projects ?? []).flatMap((project) => project.forecastBasis && !project.forecast ?
-      [{ session: session + 1, request: { kind: 'forecastOpening' as const, project, game: project.forecastBasis } }] : []) : [])
+    if (active) queueSavedForecasts(next, session + 1)
+    else queueOpeningForecast([])
     setSession((value) => value + 1)
   }
 

@@ -1,6 +1,7 @@
 import { citiesList } from './city.ts'
-import { borderFilters, borderLayers } from './borderAccounts.ts'
+import { borderDirections, borderFilters, borderLayers, borderPurposes } from './borderAccounts.ts'
 import type { BorderFilter } from './borderAccounts.ts'
+import { challengeIds } from './borderChallenges.ts'
 import { DAY, LEGACY_EPOCH } from './calendar.ts'
 import { reviewFleet } from './fleetPlanning.ts'
 import { headAnchor, legacyTrack, tailAnchor } from './alignment.ts'
@@ -9,6 +10,7 @@ import { validFareBook } from './fares.ts'
 import { distance } from './geometry.ts'
 import { HONG_KONG } from './hongKong.ts'
 import { pairsOf } from './network.ts'
+import { workItems } from './projects.ts'
 import { refreshBranches, resolveRails, synchronizeRails } from './rails.ts'
 import { routeFor } from './services.ts'
 import { blankOperations, SAVE_VERSION } from './simulation.ts'
@@ -84,6 +86,27 @@ const validPoint = (point: Point) => Number.isFinite(point?.x) && Number.isFinit
 const validWorks = (works?: ConstructionWorks) => !works || Number.isFinite(works.start) && Number.isFinite(works.end) &&
   works.start >= 0 && works.end > works.start
 const nonnegative = (value: number) => Number.isFinite(value) && value >= 0
+
+function validReportState(game: GameState) {
+  if (game.projects !== undefined && (!Array.isArray(game.projects) ||
+      new Set(game.projects.map((record) => record?.id)).size !== game.projects.length ||
+      !game.projects.every((record) => record && typeof record.id === 'string' && /^line-\d+$/.test(record.lineId) &&
+        nonnegative(record.builtAt) && record.builtAt <= game.minute && record.opens >= record.builtAt &&
+        Number.isFinite(record.ends) && record.ends > record.opens && record.capital &&
+        nonnegative(record.capital.construction) && nonnegative(record.capital.fleet) &&
+        workItems.every((item) => Number.isFinite(record.capital.covers?.[item])) &&
+        (!record.forecastBasis || record.forecastBasis.cityId === game.cityId && record.forecastBasis.minute === record.builtAt &&
+          Array.isArray(record.forecastBasis.lines) && Array.isArray(record.forecastBasis.stations) &&
+          Array.isArray(record.forecastBasis.trains))))) return false
+  if (game.borderNetwork !== undefined && (!game.borderNetwork || !Array.isArray(game.borderNetwork.waiting) ||
+      !game.borderNetwork.waiting.every((row) => row && Number.isSafeInteger(row.count) && row.count > 0 &&
+        ['loWuRail', 'lokMaChauRoad', 'lokMaChauRail'].includes(row.port) && borderDirections.includes(row.direction) &&
+        borderPurposes.includes(row.purpose) && typeof row.zone === 'string' && nonnegative(row.requestedAt) &&
+        nonnegative(row.readyAt) && row.readyAt >= row.requestedAt))) return false
+  return game.borderChallenges === undefined || !!game.borderChallenges && Object.entries(game.borderChallenges).every(([id, row]) =>
+    challengeIds.some((entry) => entry === id) && row && nonnegative(row.enrolledAt) &&
+    (row.completedAt === undefined || nonnegative(row.completedAt) && row.completedAt >= row.enrolledAt))
+}
 const countBetween = (value: number, min: number, max: number) => Number.isInteger(value) && value >= min && value <= max
 
 function validOperations(line: Line) {
@@ -254,6 +277,7 @@ export function loadGame(storage: StorageIO): SaveSlot | undefined {
     if (slot.game.version === 3) slot.game.version = 4
     if (![4, 5, 6, 7, 8, SAVE_VERSION].includes(slot.game.version) || !validGame(slot.game, true)) return undefined
     if (slot.game.fareBook !== undefined && !validFareBook(slot.game.fareBook, slot.game.minute)) return undefined
+    if (!validReportState(slot.game)) return undefined
     if (slot.game.version < 7) slot.game.calendarStart ??= LEGACY_EPOCH
     if (slot.game.calendarStart !== undefined && (typeof slot.game.calendarStart !== 'string' ||
       !/^\d{4}-\d\d-\d\d$/.test(slot.game.calendarStart) || !Number.isFinite(Date.parse(slot.game.calendarStart)))) return undefined

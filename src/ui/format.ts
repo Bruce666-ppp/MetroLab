@@ -6,13 +6,13 @@ import { hongKongName } from '../engine/hongKong.ts'
 import type { BilingualName, District, GameState, Line, Point, Station } from '../engine/types.ts'
 
 const formatters = new Map<string, Intl.NumberFormat>()
-function numberFormat(locale: string, kind: 'number' | 'percent' | 'money' | 'compact', currency = 'USD') {
-  const key = locale + kind + currency
+function numberFormat(locale: string, kind: 'number' | 'percent' | 'money' | 'compact', currency = 'USD', percentDigits = 0) {
+  const key = locale + kind + currency + percentDigits
   const existing = formatters.get(key)
   if (existing) return existing
   const options: Intl.NumberFormatOptions = {
     number: { maximumFractionDigits: 1 },
-    percent: { style: 'percent', maximumFractionDigits: 0 },
+    percent: { style: 'percent', maximumFractionDigits: percentDigits },
     compact: { style: 'currency', currency, currencyDisplay: currency === 'HKD' ? 'code' : 'symbol', notation: 'compact', maximumFractionDigits: 2 },
     money: { style: 'currency', currency, currencyDisplay: currency === 'HKD' ? 'code' : 'symbol', maximumFractionDigits: 0 },
   }[kind] as Intl.NumberFormatOptions
@@ -36,8 +36,8 @@ export function curveRadiusText(radius: number, limit: number, locale: string) {
   const digits = radius < limit && Math.round(radius) >= limit ? Math.max(1, Math.ceil(-Math.log10(limit - radius))) : 0
   return digits ? radius.toLocaleString(locale, { maximumFractionDigits: digits }) : number(Math.round(radius), locale)
 }
-export function percent(n: number | undefined, locale: string) {
-  return n === undefined ? '—' : numberFormat(locale, 'percent').format(n)
+export function percent(n: number | undefined, locale: string, digits = 0) {
+  return n === undefined ? '—' : numberFormat(locale, 'percent', 'USD', digits).format(n)
 }
 export function gameMoney(game: GameState, n: number, locale: string, compact = true) {
   return numberFormat(locale, compact ? 'compact' : 'money', game.hongKong ? 'HKD' : 'USD').format(n)

@@ -64,7 +64,7 @@ export function projectCapital(quote: LineQuote, construction: number, fleet: nu
 export function captureProject(game: GameState, line: Line, quote: LineQuote, fleet: number, branchId?: string) {
   const branch = branchId && line.branches?.find((item) => item.id === branchId)
   const opens = Math.max(game.minute, line.works?.end ?? 0, branch ? branch.works?.end ?? 0 : 0)
-  const id = line.id + ':' + game.revision
+  const id = 'project-' + game.nextId++
   const plan = line.operations?.plan
   const baseline = opens === game.minute ? game.hongKong?.lineActivity[line.id] : undefined
   const record: ProjectRecord = {

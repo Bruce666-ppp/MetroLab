@@ -1,5 +1,7 @@
 # Hong Kong data and simulation
 
+The [cross-border passenger model](HONG-KONG-BORDER.md) documents historical gateway controls, demand calibration, local feeder locations and the accounting of border journeys.
+
 MetroLab models a fictional railway network laid over present-day Hong Kong Island and Kowloon. The shoreline, buildings, roads and district boundaries describe the city at their source vintages. The 2021 city grid and 2022 travel survey anchor the historical model, which starts with an empty railway on 1 October 1979. [Historical controls and assumptions](HONG-KONG-HISTORY.md)
 
 ## Sources and reuse

@@ -14,7 +14,7 @@ MetroLab is a browser-based railway planning and operations game set on Hong Kon
 2. Choose **Draw line** and click the map to add stations. The map previews the name at the cursor and labels each planning stop. Choose **Track control points** to shape the route or draw a track-only alignment and add stations later. Shift-click adds a station in either mode. Start from an eligible existing terminal to extend its line.
 3. Choose **Finish drawing** or press **Enter** to keep the plan for review. **Esc** leaves the tool and keeps the draft. Click a problem to locate it on the map, use **Modify** to fix the section, or continue drawing from a terminus. **Confirm construction** spends the quoted amount after validation. Over-water stretches use subsea tunnel and approaches. Optional scheduled works open on their game date.
 4. Choose **Build station** for a standalone station or to insert a stop on built track. For a route with fewer than two stops, its details also offer **Add stations to this track**. Near an MTR station, new stops use its official English and Traditional Chinese names. While drawing, move near an existing station to see its services. Click the highlighted station to use it for the new line. In the line editor choose separate track or an existing alignment between stops. Each service keeps its own stop order and train operations.
-5. An eligible completed line buys its opening fleet against the budget. Resume the clock to run the timetable. Open **Operations management** in the line inspector to preview and set vehicles, reserves, first and last departures, service patterns, headways and fares. Blank fields let the automatic planner manage those settings.
+5. An eligible completed line buys its opening fleet against the budget. Resume the clock to run the timetable. Open **Operations management** in the line inspector to preview and set vehicles, reserves, first and last departures, service patterns and headways. Blank fields let the automatic planner manage those settings.
 6. In **Analytics**, compare day, month, quarter and year reports. The map offers activity, travel directions, train movements, coverage and passenger-flow views. The calendar offers cancellable jumps of one month, three months or one year with an operating report.
 
 ![In-service trains on two connected lines in October 1979](docs/images/hong-kong-dispatch.png)
@@ -37,11 +37,20 @@ Built stations have white-centered markers, terminus symbols and a single interc
 
 ![A proposed cross-harbour alignment and live construction quotation](docs/images/hong-kong-construction.png)
 
+## Fares, forecasts and border passengers
+
+- Open **Analytics → Fare management** to set a single fare, a distance fare or a fare with progressive distance bands and surcharges. **Preview fare impact** compares passenger journeys, average fares, satisfaction, monthly accounts and fleet needs. **Confirm fare policy** applies the change. A flat fare covers a continuous paid journey through all transfers.
+- Click **Passenger satisfaction** to view scores and their causes by line, origin area and passenger group. The score reflects simulated fares, waiting, travel times, crowding, transfers and reliability. The panel shows when the sample is too small to score.
+- After **Finish drawing**, open **Construction forecast** for itemised engineering, opening vehicles and operating forecasts at 1, 3, 12 or 60 months. The line's **Construction reports** keep the opening forecast and show operating results from the first month. Operating net and investment cash flow have separate entries.
+- Click either northern gateway to see today's expected flows and operating hours. **Locate local feeder** centres the map on Kowloon Tong for Lo Wu or Lai Chi Kok for Lok Ma Chau. An operating station within walking reach connects border travellers to the metro. **Cross-border traffic** and the border map layers show directional flows, coverage, congestion and optional challenges. [Sources and model scope](docs/HONG-KONG-BORDER.md)
+
+![Recorded inbound and outbound border demand on the MetroLab map](docs/images/hong-kong-border-flows.png)
+
 ## City data and save files
 
 The map combines official Lands Department terrain, surveyed building footprints and names with OpenStreetMap roads, shoreline and places. It uses 2021 Census population for 105 playable statistical areas and the Planning Department's 2021 employment estimates for nine districts. Grid allocation and travel demand are model estimates. The demand model follows residential, employment, school, retail, health and leisure patterns calibrated against the Transport Department travel survey. [The data guide](docs/HONG-KONG-DATA.md)
 
-The game uses a single LocalStorage slot with timed autosaves and manual save, load and reset in Settings. Schema 8 also stores vehicle types, timetables, block occupancy and detailed accounts. It migrates earlier Hong Kong and Marlow saves and preserves player-owned fleets. English and Hong Kong Traditional Chinese switch independently of the game state.
+The game uses a single LocalStorage slot with timed autosaves and manual save, load and reset in Settings. Schema 9 records the fare history, project forecasts, ratings, border queues, challenges and period accounts. Earlier Hong Kong saves keep their line fares until the player confirms a network policy. The loader also imports Marlow saves. English and Hong Kong Traditional Chinese switch independently of the game state.
 
 Settings offers Low, Medium, High and Ultra graphics. High is the default. The optional performance monitor shows frame intervals, Canvas commands, map object counts and simulation timing. [Performance measurements and reproduction](docs/PERFORMANCE.md)
 
@@ -56,7 +65,7 @@ npm run build
 npm run preview
 ```
 
-Run `npm run test:browser` and `npm run test:workspace` against the preview from another terminal. `METROLAB_CHROME` selects a Chromium executable, `METROLAB_URL` changes the test URL and `METROLAB_SCREENSHOTS` sets the smoke-test screenshot directory. Use `npm run dev` for the development server. The Vite base path is `/MetroLab/`. GitHub Actions tests and builds pull requests and publishes the static build from `main`. [Deployment workflow](.github/workflows/pages.yml)
+Run `npm run test:browser`, `npm run test:workspace` and `npm run test:border` against the preview from another terminal. `METROLAB_CHROME` selects a Chromium executable, `METROLAB_URL` changes the test URL and `METROLAB_SCREENSHOTS` sets the screenshot directory. Use `npm run dev` for the development server. The Vite base path is `/MetroLab/`. GitHub Actions tests and builds pull requests and publishes the static build from `main`. [Deployment workflow](.github/workflows/pages.yml)
 
 The independent TypeScript engine includes engineering geometry, walk access, passenger routing, trains, finance and save migrations. React and Canvas draw the map, with survey-aligned SVG tracks and station markers. A worker advances the Hong Kong simulation during normal play. [Rebuild the geographic data](docs/HONG-KONG-DATA.md#rebuild-the-published-assets)
 

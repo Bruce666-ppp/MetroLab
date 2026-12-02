@@ -171,7 +171,7 @@ export function demandDirections(id: string, time: number | DemandClock, purpose
   const other = alternativesFor(clock, profile, isPeak(clock))
   const purposeIndex = purposes.findIndex((entry) => entry.id === purpose)
   const links = zones.slice(0, typeof time === 'number' ? localCount : count).map((zone, j) => {
-    const { mode, cost } = other[origin * count + j].resident
+    const { mode, cost } = other(origin * count + j)
     return { id: zone.id, trips: expectedPair(origin, j, rates, gravity, purposeIndex), point: zone.center, mode, cost }
   })
   return { total: Math.round(links.reduce((sum, link) => sum + link.trips, 0)),
@@ -290,7 +290,7 @@ export function forecastRouteDemand(clock: DemandClock, access: Record<string, D
           if (!out && !back) continue
           for (const [rider, share] of riderMix(id)) {
             const price = priceOf(from.index, to.index, wraps, rider)
-            const competitor = alternatives[pair][rider].cost
+            const competitor = alternatives(pair, rider).cost
             const riders = share * (out * railProbability(journey + from.minutes[0] + to.minutes[field], price, values[rider], competitor) +
               back * railProbability(journey + from.minutes[field] + to.minutes[0], price, values[rider], competitor))
             passengers += riders
@@ -433,8 +433,7 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
       leaving += trips
       post(game, 'demand', trips)
       game.hongKong!.od[pair.key] = (game.hongKong!.od[pair.key] ?? 0) + trips
-      const otherModes = alternatives[pair.indexed]
-      const other = otherModes.resident
+      const other = alternatives(pair.indexed)
       const to = stops[j]
       const phase = ((pair.indexed + game.minute / INTERVAL * 17) % 101) / 101
       if (!from.length || !to.length) {
@@ -464,7 +463,7 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
                 fare = policy && path.farePath ? fareCents(policy, path.farePath, rider) / 100 : legacyFare
                 fares.set(rider, fare)
               }
-              const competitor = otherModes[rider]
+              const competitor = alternatives(pair.indexed, rider)
               const probability = railProbability(path.minutes + access + egress, fare, valueOfMoney[rider], competitor.cost)
               const value = share / expected * served * fraction * probability
               if (value > 0.000002) candidates.push({ value, journey: path, access, egress, rider })
@@ -484,7 +483,7 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
         const option = candidates[k]
         const walk = Math.round(option.access * 2) / 2, egress = Math.round(option.egress * 2) / 2
         const { rider, journey } = option
-        const competitor = otherModes[rider]
+        const competitor = alternatives(pair.indexed, rider)
         const alternativeMinutes = competitor.minutes
         const key = JSON.stringify([journey.legs, walk, egress, competitor.mode, Math.round(alternativeMinutes / 3), zones[i].id, rider])
         const existing = newQueue.get(key)
@@ -509,15 +508,19 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
   generateBorderDemand(game, access, getPath, admit)
 }
 
-type Alternatives = Record<FareRider, ReturnType<typeof alternative>>
-const alternateCache = new Map<string, Alternatives[]>()
+type Alternative = ReturnType<typeof alternative>
+type AlternativeLookup = (index: number, rider?: FareRider) => Alternative
+const alternateCache = new Map<string, AlternativeLookup>()
 function alternativesFor(clock: DemandClock, profile: HistoricalProfile, peak: boolean) {
   const key = profile.key + ':' + peak
   const cached = alternateCache.get(key)
   if (cached) return cached
-  const values = fareRiders.map((rider) => fareValue(clock, rider))
-  const result = pairs.map((pair) => Object.fromEntries(fareRiders.map((rider, i) =>
-    [rider, alternative(pair, peak, profile, values[i])])) as Alternatives)
+  const values = Object.fromEntries(fareRiders.map((rider) => [rider, fareValue(clock, rider)])) as Record<FareRider, number>
+  const modes: Partial<Record<FareRider, (Alternative | undefined)[]>> = {}
+  const result: AlternativeLookup = (index, rider = 'resident') => {
+    const byPair = modes[rider] ??= new Array(pairs.length)
+    return byPair[index] ??= alternative(pairs[index], peak, profile, values[rider])
+  }
   if (alternateCache.size >= 4) alternateCache.delete(alternateCache.keys().next().value!)
   alternateCache.set(key, result)
   return result

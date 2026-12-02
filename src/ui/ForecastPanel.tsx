@@ -48,7 +48,7 @@ export function FareForecastDialog({ request, close, apply }: {
   const fare = (report: OperatingForecast) => report.total.trips ?
     t('fare.hkd', { value: number(report.total.fares / report.total.trips, locale, 2) }) : '—'
   const count = (value: number) => number(Math.round(value), locale, 0)
-  const rate = (value: number) => percent(value, locale)
+  const rate = (value: number) => percent(value, locale, 2)
   const time = (value?: number) => value === undefined ? '—' : t('common.minutes', { value: number(value, locale) })
   const score = (value?: number) => value === undefined ? t('satisfaction.insufficient') : number(value, locale, 1)
   const avg = (report: OperatingForecast) => report.total.fares / Math.max(1, report.total.trips)

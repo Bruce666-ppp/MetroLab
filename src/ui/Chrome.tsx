@@ -86,6 +86,7 @@ export function Indicators({ game, metrics, satisfaction }: { game: GameState; m
       </div>
     </div>)}
     {game.hongKong && <button className="indicator score-indicator" type="button" onClick={satisfaction} disabled={!satisfaction}
+      aria-label={t('satisfaction.metric') + ' · ' + (score === undefined ? t('satisfaction.insufficient') : t('satisfaction.score', { score: number(score, locale, 0) }))}
       title={score === undefined ? t('satisfaction.insufficient') : t('satisfaction.title')}>
       <span className="indicator-icon satisfaction"><Heart size={19} strokeWidth={1.8}/></span>
       <span><span className="indicator-label">{t('satisfaction.metric')}</span>

@@ -68,7 +68,7 @@ try {
   assert.match(await dialog.innerText(), /Initial operating plan/)
   assert.match(await dialog.innerText(), /Daily cross-border rail journeys\s+[1-9]/)
   await dialog.getByText('Engineering cost breakdown', { exact: true }).click()
-  assert.match(await dialog.innerText(), /Subsea tunnel premium\s+HKD [1-9]/)
+  assert.match(await dialog.innerText(), /Subsea tunnel premium\s+HKD\s+[1-9]/)
   await screenshot('hong-kong-construction-forecast')
   await exact(dialog, 'Confirm construction').click()
   await page.getByTestId('line-detail').waitFor()
