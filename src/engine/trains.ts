@@ -8,7 +8,8 @@ import { isPeak } from './hongKongDemand.ts'
 import { priceScale } from './hkHistory.ts'
 import { admitGroup, trackStationActivity } from './passengers.ts'
 import { stock } from './rollingStock.ts'
-import { movingService, passengerFleet, runningBand, terminalRecovery, trainDutyKey } from './servicePlan.ts'
+import { serviceSpan } from './satisfaction.ts'
+import { firstService, lastService, movingService, passengerFleet, runningBand, terminalRecovery, trainDutyKey } from './servicePlan.ts'
 import type { ServiceBand } from './servicePlan.ts'
 import { routeFor, serviceKey } from './services.ts'
 import { motionAt, nearestOnTrack, pointOnTrack, timeAtDistance, trackLength, trackProfile } from './track.ts'
@@ -60,7 +61,7 @@ function unload(game: GameState, train: Train, stationId: string) {
   return leaving
 }
 
-function board(game: GameState, train: Train, stationId: string) {
+function board(game: GameState, train: Train, stationId: string, headway: number, span: number) {
   const queue = game.queues[stationId]
   if (!queue?.length) return
   let seats = train.capacity - trainLoad(train)
@@ -99,7 +100,9 @@ function board(game: GameState, train: Train, stationId: string) {
     }
     const riddenLines = game.hongKong && !group.riddenLines?.includes(train.lineId) ?
       [...(group.riddenLines ?? []), train.lineId] : group.riddenLines
-    train.loads.push({ ...group, count: boarded, ...(riddenLines ? { riddenLines } : {}) })
+    const trip = group.experience
+    train.loads.push({ ...group, count: boarded, ...(riddenLines ? { riddenLines } : {}), ...(trip ? { experience: { ...trip,
+      wait: trip.wait + game.minute - group.readyAt, headway: trip.headway + headway, span: trip.span + span, boardings: trip.boardings + 1 } } : {}) })
     seats -= boarded
   }
   game.queues[stationId] = remaining
@@ -209,12 +212,18 @@ export function operateTrains(game: GameState, elapsed: number) {
     if (!section) continue
     const profile = serviceProfile(section, train)
     if (!trackAvailable(game, section, train, Math.ceil(profile.duration / TICK) * TICK)) continue
-    if (scheduled) board(game, train, route.stops[train.at])
-    if (game.fareBook && train.loads.length) {
+    const plan = line.operations?.plan
+    if (scheduled) board(game, train, route.stops[train.at], band?.interval ?? line.headway,
+      serviceSpan(plan?.first ?? firstService, plan?.last ?? lastService))
+    if (game.hongKong && train.loads.length) {
+      const load = trainLoad(train) / train.capacity
+      const crowdedMinutes = profile.duration * Math.max(0, (load - .55) / .45)
       const { km, harbour } = fareSection(section)
-      for (const group of train.loads) if (group.fareMeter) {
+      for (const group of train.loads) {
         const meter = group.fareMeter
-        group.fareMeter = { ...meter, path: addFareSection(meter.path, train.lineId, km, harbour) }
+        if (meter) group.fareMeter = { ...meter, path: addFareSection(meter.path, train.lineId, km, harbour) }
+        const trip = group.experience
+        if (trip) group.experience = { ...trip, ride: trip.ride + profile.duration, crowded: trip.crowded + crowdedMinutes }
       }
     }
     const stats = lineActivity(game, line.id)

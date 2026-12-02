@@ -57,7 +57,7 @@ An item is complete after implementation and its stated validation. The working 
 ## Fares, forecasting and Shenzhen border upgrade
 
 - [x] Build the flat, distance and progressive distance-band tariffs with independent settings, fare history, historical defaults and actual collection across transfers.
-- [ ] Measure affordability, satisfaction and mode choice by group. Compare price changes with isolated forecasts.
+- [x] Measure affordability, satisfaction and mode choice by group. Compare price changes with isolated forecasts.
 - [ ] Quote planned works and opening vehicles. Forecast 1, 3, 12 and 60 months. Preserve the first operating report and compare actual results.
 - [ ] Verify Lo Wu and Lok Ma Chau road and railway milestones, historical volumes, restrictions, reopening and source provenance.
 - [ ] Allocate timed cross-boundary OD through finite-capacity gateways and actual rail or alternative modes. Conserve local population and avoid double counting.

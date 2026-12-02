@@ -31,6 +31,7 @@ import { AdvanceDialog, AdvanceReportDialog, CalendarReports } from './CalendarP
 import { Footer, Header, Indicators, ModeMenu, Tools } from './Chrome.tsx'
 import { ConfirmDialog, HelpDialog, SettingsDialog } from './Dialogs.tsx'
 import { FarePanel } from './FarePanel.tsx'
+import { SatisfactionPanel } from './SatisfactionPanel.tsx'
 import { gameMoney, lineLabel, number, stationLabel } from './format.ts'
 import { PerformancePanel } from './PerformancePanel.tsx'
 import type { PerformanceStats } from './performanceStats.ts'
@@ -64,6 +65,7 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
   const [stationMethod, setStationMethod] = useState<TrackMethod>('underground')
   const [selection, setSelection] = useState<Selection>()
   const [tab, setTab] = useState<'network' | 'analytics'>('network')
+  const [satisfactionFocus, setSatisfactionFocus] = useState(0)
   const [dialog, setDialog] = useState<'settings' | 'help'>()
   const [confirmation, setConfirmation] = useState<Confirmation>()
   const [notice, setNotice] = useState<Notice>()
@@ -953,7 +955,11 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
     <Header game={game} playing={playing} language={settings.language} change={changeLanguage}
       menu={mainMenu} settings={() => setDialog('settings')} help={() => setDialog('help')}
       advance={advanceCalendar} canAdvance={!advancing}/>
-    <Indicators game={game} metrics={metrics}/>
+    <Indicators game={game} metrics={metrics} satisfaction={playing ? () => {
+      setTab('analytics')
+      setSatisfactionFocus((value) => value + 1)
+      requestAnimationFrame(() => document.getElementById('satisfaction-analysis')?.scrollIntoView({ block: 'nearest' }))
+    } : undefined}/>
     <main className="workspace" aria-label={t('app.board')}>
       <Tools tool={tool} playing={playing} select={changeTool} undo={() => stepHistory()} redo={() => stepHistory(true)}
         canUndo={draftHistory ? draftUndo.current.length > 0 : undoSize > 0}
@@ -1004,7 +1010,8 @@ export function App({ storage, initialSettings }: { storage: StorageIO; initialS
         </div>}
         <div className="inspector-body">
           {tab === 'analytics' && showTabs ? <><AnalyticsPanel game={game} metrics={metrics}/>
-              {playing && game.hongKong && <FarePanel game={game} apply={(command) => !!action(command)}/>}
+              {playing && game.hongKong && <><FarePanel game={game} apply={(command) => !!action(command)} onPreview={() => setRate(0)}/>
+                <SatisfactionPanel game={game} focus={satisfactionFocus}/></>}
               <CalendarReports game={game} openLast={() => showReport(true)} focus={(point) => setFocusPoint({ ...point })}/></>
             : tool === 'connect' ? <ThroughPanel game={game} value={connection} keep={keepLine} change={changeConnection}
               setKeep={setKeepLine} quote={through} physical={physical} submit={submitConnection}/>

@@ -1,7 +1,8 @@
 import { DAY, TICK } from './calendar.ts'
 import { getCity } from './city.ts'
 import { buyRollingStock, HKD, salvage, trainRefund } from './economy.ts'
-import { representativeFare } from './fares.ts'
+import { activeFare, fareCents, fareSection } from './fares.ts'
+import type { FareRider } from './fares.ts'
 import { clamp } from './geometry.ts'
 import { historicalProfile, priceScale } from './hkHistory.ts'
 import { demandWindows, forecastRouteDemand } from './hongKongDemand.ts'
@@ -13,7 +14,7 @@ import { lineRoutes, lineStationIds } from './services.ts'
 import type { ServiceRoute } from './services.ts'
 import { dutyKey, firstService, fleetLimit, lastService, reviewDays, terminalRecovery, trainDutyKey } from './servicePlan.ts'
 import type { DutyPlan, OperatingPlan, OperatingSettings, ServiceBand } from './servicePlan.ts'
-import { trackLength, trackProfile } from './track.ts'
+import { trackProfile } from './track.ts'
 import type { Direction, GameState, Line, LineActivity, Train } from './types.ts'
 import { serviceOpen } from './works.ts'
 
@@ -68,18 +69,30 @@ const forecasts = new WeakMap<Line['track'], {
   stations: GameState['stations']; key: string; values: Map<ServiceRoute, RouteForecast>
 }>()
 function forecast(game: GameState, line: Line, route: ServiceRoute): RouteForecast {
-  const price = representativeFare(game, line.fare ?? HKD.fare)
-  const key = historicalProfile(game).key + '|' + price
+  const policy = activeFare(game)
+  const legacy = line.fare ?? HKD.fare
+  const key = historicalProfile(game).key + '|' + (policy ? JSON.stringify(policy) : legacy)
   const known = forecasts.get(line.track)
   const values = known?.stations === game.stations && known.key === key ? known.values : new Map<ServiceRoute, RouteForecast>()
   const cached = values.get(route)
   if (cached) return cached
   const ids = new Set(route.stops)
   const access = getDistrictAccess(getCity(game.cityId), game.stations.filter((station) => ids.has(station.id)))
-  const elapsed = [0]
-  for (const section of route.track) elapsed.push(elapsed.at(-1)! + trackProfile(section, TRAIN_SPEED, 1).duration + DWELL)
+  const elapsed = [0], distances = [0], crossing = [0]
+  for (const section of route.track) {
+    elapsed.push(elapsed.at(-1)! + trackProfile(section, TRAIN_SPEED, 1).duration + DWELL)
+    const { km, harbour } = fareSection(section)
+    distances.push(distances.at(-1)! + km)
+    crossing.push(crossing.at(-1)! + Number(harbour))
+  }
+  const price = policy ? (a: number, b: number, wraps: boolean, rider: FareRider) => {
+    const direct = Math.abs(distances[a] - distances[b])
+    const crossings = Math.abs(crossing[a] - crossing[b])
+    const km = wraps ? distances.at(-1)! - direct : direct
+    return fareCents(policy, { km, harbour: (wraps ? crossing.at(-1)! - crossings : crossings) > 0, lines: { [line.id]: km } }, rider) / 100
+  } : legacy
   const demand = forecastRouteDemand(game, access, route.stops, elapsed, price, 8, route.circular ? elapsed.at(-1) : 0)
-  const result = { demand, km: route.track.reduce((km, section) => km + trackLength(section.pieces) / 100, 0) }
+  const result = { demand, km: distances.at(-1)! }
   values.set(route, result)
   forecasts.set(line.track, { stations: game.stations, key, values })
   return result
@@ -160,8 +173,9 @@ function candidatePlan(game: GameState, line: Line, settings: OperatingSettings,
     const dispatches = departures * (desired[index].route.circular ? 1 : 2)
     dailyOperating += hours * 60 * band.trains * (HKD.crewMinute + model.maintenancePerCarMinute * order.cars - HKD.idleTrainMinute) +
       dispatches * forecasts[index].km * order.cars * model.kWhPerCarKm * 2.2
+    const market = forecasts[index].demand[time]
     dailyRevenue += hours * Math.min(band.trips, band.capacity * (desired[index].route.circular ? 1 : 2)) *
-      representativeFare(game, line.fare ?? HKD.fare)
+      market.revenue / Math.max(1, market.trips)
     opportunityCost += hours * (band.interval ? band.trips * (band.interval * 1.8) + Math.max(0, band.demand - band.capacity * observedLoad) * 70 :
       band.trips * 80 + 50_000)
   }

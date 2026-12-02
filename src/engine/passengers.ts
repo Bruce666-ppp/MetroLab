@@ -6,6 +6,7 @@ import { generateHongKongDemand, retainAlternative } from './hongKongDemand.ts'
 import { stationCapacity } from './network.ts'
 import type { DistrictAccess } from './network.ts'
 import { makeRoutingNetwork, routesFrom } from './routing.ts'
+import { recordSatisfaction } from './satisfaction.ts'
 import type { City, District, GameState, PassengerGroup } from './types.ts'
 
 export const DEMAND_INTERVAL = 5
@@ -42,7 +43,9 @@ export function trackStationActivity(game: GameState, id: string, activity: Acti
 }
 
 export function abandonTrip(game: GameState, group: PassengerGroup, count = group.count) {
-  if (count) retainAlternative(game, count, group.alternative, group.origin)
+  if (!count) return
+  retainAlternative(game, count, group.alternative, group.origin)
+  recordSatisfaction(game, group, 0, count, false)
 }
 
 function attraction(game: GameState, area: District, purpose: Purpose) {
@@ -163,7 +166,8 @@ export function processPassengers(game: GameState) {
       if (stats) stats.arrivals = (stats.arrivals ?? 0) + group.count
     }
     post(game, 'travelMinutes', travelTime * group.count)
-    post(game, 'satisfactionPoints', clamp((85 - travelTime) / 60, 0.2, 1) * group.count)
+    const score = recordSatisfaction(game, group, fare / group.count, group.count, true)
+    post(game, 'satisfactionPoints', (score === undefined ? clamp((85 - travelTime) / 60, 0.2, 1) : score / 100) * group.count)
     return false
   })
 }

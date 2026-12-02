@@ -6,6 +6,7 @@ import { calendarDayType, civilDateTime, clockSpeeds } from '../engine/calendar.
 import type { AdvanceMonths } from '../engine/calendarAdvance.ts'
 import { historicalProfile } from '../engine/hkHistory.ts'
 import { demandPeriod } from '../engine/hongKongDemand.ts'
+import { satisfactionScore } from '../engine/satisfaction.ts'
 import type { gameMetrics } from '../engine/analytics.ts'
 import type { SaveSlot, Locale } from '../engine/save.ts'
 import type { GameState, Line, Mode, Speed } from '../engine/types.ts'
@@ -62,9 +63,10 @@ export function Header({ game, playing, language, change, menu, settings, help, 
   </header>
 }
 
-export function Indicators({ game, metrics }: { game: GameState; metrics: ReturnType<typeof gameMetrics> }) {
+export function Indicators({ game, metrics, satisfaction }: { game: GameState; metrics: ReturnType<typeof gameMetrics>; satisfaction?: () => void }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage ?? 'en'
+  const score = satisfactionScore(game.hongKong?.satisfaction?.network)
   const indicators = [
     { key: 'budget', value: game.mode === 'sandbox' ? t('common.infinity') : gameMoney(game, game.funds, locale), icon: Banknote, color: 'money' },
     { key: 'population', value: number(metrics.population, locale, 0), icon: Users, color: 'people' },
@@ -73,7 +75,7 @@ export function Indicators({ game, metrics }: { game: GameState; metrics: Return
     { key: game.hongKong ? 'jobsCoverage' : 'satisfaction', value: percent(game.hongKong ? metrics.jobCoverage : metrics.satisfaction, locale), icon: Heart, color: 'satisfaction' },
     { key: 'balance', value: gameMoney(game, metrics.operating, locale), icon: Activity, color: 'balance' },
   ]
-  return <section className="indicator-strip" aria-label={t('panel.overview')}>
+  return <section className={'indicator-strip' + (game.hongKong ? ' hong-kong' : '')} aria-label={t('panel.overview')}>
     {indicators.map(({ key, value, icon: Icon, color }) => <div className="indicator" key={key} title={game.hongKong && key === 'coverage' ?
       t('hk.plannedCoverage') + ' · ' + percent(metrics.plannedCoverage, locale) : game.hongKong && key === 'jobsCoverage' ?
       t('hk.plannedJobCoverage') + ' · ' + percent(metrics.plannedJobCoverage, locale) : undefined}>
@@ -83,6 +85,13 @@ export function Indicators({ game, metrics }: { game: GameState; metrics: Return
         <strong data-testid={'metric-' + key} className={key === 'budget' && game.funds < 0 && game.mode === 'career' ? 'negative' : undefined}>{value}</strong>
       </div>
     </div>)}
+    {game.hongKong && <button className="indicator score-indicator" type="button" onClick={satisfaction} disabled={!satisfaction}
+      title={score === undefined ? t('satisfaction.insufficient') : t('satisfaction.title')}>
+      <span className="indicator-icon satisfaction"><Heart size={19} strokeWidth={1.8}/></span>
+      <span><span className="indicator-label">{t('satisfaction.metric')}</span>
+        <strong data-testid="metric-satisfaction">{score === undefined ? '—' : t('satisfaction.score', { score: number(score, locale, 0) })}</strong>
+      </span>
+    </button>}
   </section>
 }
 

@@ -3,9 +3,11 @@ import test from 'node:test'
 import { applyAction } from '../src/engine/actions.ts'
 import type { Action } from '../src/engine/actions.ts'
 import { activeFare, addFareSection, defaultFarePolicy, emptyFarePath, fareCents, newFareMeter } from '../src/engine/fares.ts'
+import { forecastFare } from '../src/engine/forecast.ts'
 import { processPassengers } from '../src/engine/passengers.ts'
 import { makeRoutingNetwork, routesFrom } from '../src/engine/routing.ts'
 import { loadGame, saveGame } from '../src/engine/save.ts'
+import { fareValue, householdIncome, railProbability, satisfactionScore } from '../src/engine/satisfaction.ts'
 import { advanceGame, newGame } from '../src/engine/simulation.ts'
 import type { GameState, Point } from '../src/engine/types.ts'
 
@@ -88,6 +90,9 @@ test('fare changes affect actual demand and keep policy history in the save', ()
   assert.ok(a.today.arrived > b.today.arrived)
   assert.equal(a.today.fares, a.today.arrived)
   assert.equal(b.today.fares, b.today.arrived * 12)
+  assert.equal(satisfactionScore(b.hongKong?.satisfaction?.network), undefined)
+  assert.ok(a.hongKong!.satisfaction!.lines[a.lines[0].id].count > 0)
+  assert.ok(Object.keys(a.hongKong!.satisfaction!.districts).length > 1)
   const table = new Map<string, string>()
   const storage = { getItem: (key: string) => table.get(key) ?? null, setItem: (key: string, value: string) => table.set(key, value),
     removeItem: (key: string) => table.delete(key) }
@@ -99,4 +104,24 @@ test('fare changes affect actual demand and keep policy history in the save', ()
   saveGame(storage, legacy)
   assert.deepEqual(loadGame(storage)?.game.lines, legacy.lines)
   assert.equal(loadGame(storage)?.game.funds, legacy.funds)
+})
+
+test('fare response uses historical income and cohort sensitivity, and previews preserve the saved world', async () => {
+  const base = line(start(), ['west', 'centre'], { west: western, centre: central })
+  const opening = householdIncome(base)
+  assert.ok(opening > 1425 && opening < 2955)
+  assert.equal(householdIncome({ minute: 0, calendarStart: '2021-01-01' }), 27650)
+  assert.ok(fareValue(base, 'resident') > fareValue({ minute: 0, calendarStart: '2021-01-01' }, 'resident'))
+  const higher = fareValue(base, 'lowIncome'), lower = fareValue(base, 'highIncome')
+  assert.ok(railProbability(15, 12, higher, 30) < railProbability(15, 12, lower, 30))
+  assert.equal(satisfactionScore(base.hongKong?.satisfaction?.network), undefined)
+  const policy = structuredClone(activeFare(base)!)
+  policy.flat.cents = 400
+  const before = structuredClone(base)
+  const result = await forecastFare(base, policy)
+  assert.ok(result)
+  assert.ok(result.current.total.trips > result.proposed.total.trips)
+  assert.ok(result.current.total.satisfaction! > result.proposed.total.satisfaction!)
+  assert.notEqual(result.current.total.fares, result.proposed.total.fares)
+  assert.deepEqual(base, before)
 })

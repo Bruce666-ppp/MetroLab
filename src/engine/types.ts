@@ -139,6 +139,7 @@ export interface PassengerGroup {
   tickets?: { lineId: string; fare: number }[]
   fareMeter?: import('./fares.ts').FareMeter
   rider?: import('./fares.ts').FareRider
+  experience?: import('./satisfaction.ts').TripExperience
   riddenLines?: string[]
   alternative?: AlternativeMode
   origin?: string
@@ -214,6 +215,13 @@ export interface LineActivity {
   intervalMinutes?: number
   countedIntervals?: number
   terminalTimes?: Record<string, number>
+  energy?: number
+  crew?: number
+  vehicleMaintenance?: number
+  railMaintenance?: number
+  stationCosts?: number
+  localArrivals?: number
+  crossBorderArrivals?: number
 }
 
 export interface HongKongOperations {
@@ -225,6 +233,7 @@ export interface HongKongOperations {
   waitMinutes?: number
   boardings?: number
   extent?: ServiceExtent
+  satisfaction?: import('./satisfaction.ts').SatisfactionBook
 }
 
 export interface ServiceExtent {
@@ -295,13 +304,17 @@ export interface OperatingReport {
   poorlyServed: number
   estimatedDays: number
   extent?: ServiceExtent
-  lines?: Record<string, Pick<LineActivity, 'boarded' | 'fares' | 'expenses' | 'arrivals' | 'departures'>>
+  lines?: Record<string, LineReport>
   stationTotals?: { entries: number; exits: number; denials: number }
+  satisfaction?: import('./satisfaction.ts').SatisfactionBook
 }
+export type LineReport = Pick<LineActivity, 'boarded' | 'fares' | 'expenses' | 'arrivals' | 'departures' | 'peak' | 'load' |
+  'energy' | 'crew' | 'vehicleMaintenance' | 'railMaintenance' | 'stationCosts' | 'localArrivals' | 'crossBorderArrivals'>
 export interface OperatingBook {
   periods: Partial<Record<ReportPeriod, OperatingReport>>
   previous?: Partial<Record<ReportPeriod, OperatingReport>>
   lastAdvance?: OperatingReport
+  satisfactionDays?: { minute: number; count: number; score: number }[]
 }
 
 export interface LineDesign {

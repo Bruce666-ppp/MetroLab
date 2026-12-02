@@ -40,3 +40,11 @@ Use [the implementation checklist](IMPLEMENTATION_CHECKLIST.md) to resume from t
 - The fare checkpoint introduces three network tariffs, fare history, paid-area metering and revenue allocation by distance ridden in schema 9. Players entering from older saves with line-specific fares retain those settings until applying a network tariff.
 - The fare, topology and save suites passed 12 tests. Tests covered harbour and multi-line journeys, separate re-entry, all tariffs, historically priced defaults, mode choice after repricing and migrating legacy accounts.
 - Next work covers cohort affordability, satisfaction and isolated operating projections.
+# Fare policy and passenger experience
+
+- The working branch is `codex/hong-kong-fares-and-border`, based on the verified `5cd9108` release.
+- Three network fare rules collect against traveled track. Save migration preserves historic line tickets and current funds.
+- The Hong Kong demand model now compares each rider group's generalized rail cost with alternatives. The reports use observed journey outcome, waits, crowding, fare and the other satisfaction factors. Days and period totals store their sample sizes.
+- The fare preview runs both policies in an independent worker, sampling representative calendar days. The snapshot test confirms the forecast modifies zero parts of the source game state.
+- Targeted checks cover historic purchasing power, fare sensitivity, transfer meters, report rollover and localized save round-trips. Cross-border markets and the construction forecast follow in separate checkpoints.
+

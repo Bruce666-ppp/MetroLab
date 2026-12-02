@@ -171,7 +171,10 @@ type ExpenseCategory = 'energy' | 'crew' | 'vehicleMaintenance' | 'railMaintenan
 export function postExpense(game: GameState, amount: number, id?: string, category?: ExpenseCategory) {
   if (id) {
     const stats = lineActivity(game, id)
-    if (stats) stats.expenses += amount
+    if (stats) {
+      stats.expenses += amount
+      if (category) stats[category] = (stats[category] ?? 0) + amount
+    }
   }
   game.funds -= amount
   post(game, 'expenses', amount)

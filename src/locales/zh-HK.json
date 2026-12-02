@@ -38,6 +38,56 @@
       "legacy": "沿用舊存檔分線票價"
     }
   },
+  "satisfaction": {
+    "metric": "乘客滿意度",
+    "title": "滿意度分析",
+    "score": "{{score}} / 100",
+    "insufficient": "暫無足夠數據",
+    "scope": "查看範圍",
+    "period": "統計週期",
+    "network": "全網",
+    "lines": "路線",
+    "districts": "出發地區",
+    "riders": "乘客群體",
+    "sample": "{{value}} 次有評分的旅程",
+    "previous": "上一期 {{score}}",
+    "trend": "近期每日評分",
+    "factor": {
+      "fare": "票價水平", "affordability": "負擔能力", "wait": "候車時間", "ride": "列車乘搭時間",
+      "crowding": "擠迫程度", "transfer": "換乘便利", "access": "步行接駁", "frequency": "班次密度",
+      "reliability": "服務可靠性", "span": "服務時段", "advantage": "相對其他交通工具的時間"
+    },
+    "rider": {
+      "resident": "本地居民", "worker": "上班族", "lowIncome": "較低收入乘客", "highIncome": "較高收入乘客",
+      "student": "學生", "senior": "長者", "child": "小童", "commuter": "跨境通勤者", "visitor": "旅客"
+    }
+  },
+  "forecast": {
+    "fareTitle": "票價影響預測",
+    "fareReview": "預覽票價影響",
+    "running": "正在模擬營運 · {{progress}}",
+    "failed": "未能計算預測。請關閉報告後重試。",
+    "measure": "指標",
+    "mode": "票價制度",
+    "averageFare": "平均票價",
+    "dailyTrips": "日均乘客旅程",
+    "crossBorderTrips": "日均跨境地鐵旅程",
+    "share": "地鐵出行分擔率",
+    "satisfaction": "乘客滿意度",
+    "revenue": "每月票務收入",
+    "expenses": "每月營運支出",
+    "net": "每月營運盈虧",
+    "utilization": "列車運力使用率",
+    "peakLoad": "最高列車載客率",
+    "fleet": "車隊規模",
+    "neededFleet": "建議車隊規模",
+    "peakInterval": "繁忙時段班距",
+    "offPeakInterval": "非繁忙時段班距",
+    "fareDelta": "預計每日旅程變動 {{trips}} · 平均票價變動 {{fare}}",
+    "autoPurchase": "即時自動購車費 {{amount}}",
+    "manual": "如路線採用手動營運，可先比較建議車隊規模、最高載客率和現行班次，再自行調整。",
+    "assumptions": "{{from}} 至 {{to}} · 抽樣 {{samples}} 個代表性營運日。按存檔路網、歷史人口、物價、模擬出行需求和班次推算。"
+  },
   "app": {
     "name": "MetroLab",
     "subtitle": "鐵路規劃與營運模擬器",

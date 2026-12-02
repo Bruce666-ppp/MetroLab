@@ -2,14 +2,16 @@ import { calendarDayType, LEGACY_EPOCH } from './calendar.ts'
 import type { DayType } from './calendar.ts'
 import { minuteOfDay } from './city.ts'
 import { post } from './economy.ts'
-import { newFareMeter } from './fares.ts'
+import { activeFare, fareCents, fareRiders, newFareMeter } from './fares.ts'
+import type { FareRider } from './fares.ts'
 import { distance } from './geometry.ts'
 import { ferryAccess, hongKong } from './hongKong.ts'
-import { gateways, historicalProfile, priceScale } from './hkHistory.ts'
+import { gateways, historicalProfile } from './hkHistory.ts'
 import type { HistoricalProfile } from './hkHistory.ts'
 import type { DistrictAccess } from './network.ts'
 import { makeRoutingNetwork, routesFrom } from './routing.ts'
 import type { Journey } from './routing.ts'
+import { fareValue, railProbability, riderMix, startExperience } from './satisfaction.ts'
 import { alternateModes } from './types.ts'
 import type { AlternativeMode, GameState, PassengerGroup } from './types.ts'
 
@@ -17,7 +19,6 @@ import type { AlternativeMode, GameState, PassengerGroup } from './types.ts'
 export const TCS_WEEKDAY = [1_909_000, 2_393_000, 1_970_000] as const
 const INTERVAL = 5
 const MINUTES_PER_HOUR = 60
-const MODE_VALUE = 0.52
 const choices = alternateModes
 const zones = [...hongKong.zones.map((zone) => ({ ...zone, gateway: undefined })),
   ...gateways.map((gateway) => ({ ...hongKong.zones.find((zone) => zone.id === gateway.proxy)!,
@@ -166,10 +167,10 @@ export function demandDirections(id: string, time: number | DemandClock, purpose
   const origin = zones.findIndex((zone) => zone.id === id)
   if (origin < 0) return { total: 0, destinations: [] as { id: string; trips: number; point: { x: number; y: number }; mode?: AlternativeMode; cost?: number }[] }
   const clock = asClock(time), profile = historicalProfile(clock), gravity = gravityFor(profile), rates = timeWeights(clock)
-  const other = alternativesFor(profile, isPeak(clock))
+  const other = alternativesFor(clock, profile, isPeak(clock))
   const purposeIndex = purposes.findIndex((entry) => entry.id === purpose)
   const links = zones.slice(0, typeof time === 'number' ? localCount : count).map((zone, j) => {
-    const { mode, cost } = other[origin * count + j]
+    const { mode, cost } = other[origin * count + j].resident
     return { id: zone.id, trips: expectedPair(origin, j, rates, gravity, purposeIndex), point: zone.center, mode, cost }
   })
   return { total: Math.round(links.reduce((sum, link) => sum + link.trips, 0)),
@@ -226,12 +227,14 @@ export interface RouteDemand {
   forward: number
   reverse: number
   trips: number
+  revenue: number
 }
 
 // Estimate the busiest segment in each direction in one representative hour.
 // This forecast can be computed before any vehicles or actual station queues exist.
 export function forecastRouteDemand(clock: DemandClock, access: Record<string, DistrictAccess>, stops: readonly string[],
-  elapsed: readonly number[], fare: number, headway: number, loopMinutes = 0): Record<DemandWindow, RouteDemand> {
+  elapsed: readonly number[], fare: number | ((from: number, to: number, wraps: boolean, rider: FareRider) => number),
+  headway: number, loopMinutes = 0): Record<DemandWindow, RouteDemand> {
   const hours = [8, 13, 18, 22, 14]
   const profile = historicalProfile(clock), gravity = gravityFor(profile)
   const stopIndex = new Map(stops.map((id, index) => [id, index]))
@@ -242,27 +245,38 @@ export function forecastRouteDemand(clock: DemandClock, access: Record<string, D
     })
     return stations.length ? [{ zone, stations }] : []
   })
-  const fareMinutes = fare * MODE_VALUE / priceScale(clock)
+  const values = Object.fromEntries(fareRiders.map((rider) => [rider, fareValue(clock, rider)])) as Record<FareRider, number>
+  const tariffs = new Map<string, number>()
   return Object.fromEntries(demandWindows.map((period, band) => {
     const rates = hourWeights(hours[band], period === 'weekend' ? 'weekend' : 'weekday')
-    const alternatives = alternativesFor(profile, period === 'morning' || period === 'evening')
+    const alternatives = alternativesFor(clock, profile, period === 'morning' || period === 'evening')
     const forward = new Float64Array(stops.length + 1), reverse = new Float64Array(stops.length + 1)
-    let trips = 0
+    let trips = 0, revenue = 0
     for (const origin of markets) for (const target of markets) {
       const pair = origin.zone * count + target.zone, incoming = target.zone * count + origin.zone
       for (const from of origin.stations) for (const to of target.stations) {
         if (from.index === to.index) continue
         const length = Math.abs(elapsed[from.index] - elapsed[to.index])
         const wraps = loopMinutes > 0 && loopMinutes - length < length
-        const journey = (wraps ? loopMinutes - length : length) + headway / 2 + fareMinutes
+        const journey = (wraps ? loopMinutes - length : length) + headway / 2
         let passengers = 0
-        for (const [i, { profile: field }] of purposes.entries()) {
+        for (const [i, { profile: field, id }] of purposes.entries()) {
           const out = gravity[i][pair] * rates[i][0] * from.shares[0] * to.shares[field]
           const back = gravity[i][incoming] * rates[i][1] * from.shares[field] * to.shares[0]
-          if (out) passengers += out * .91 / (1 + Math.exp(
-            (journey + from.minutes[0] + to.minutes[field] - alternatives[pair].cost) / 5.5))
-          if (back) passengers += back * .91 / (1 + Math.exp(
-            (journey + from.minutes[field] + to.minutes[0] - alternatives[pair].cost) / 5.5))
+          if (!out && !back) continue
+          for (const [rider, share] of riderMix(id)) {
+            const key = from.index + ':' + to.index + ':' + rider
+            let price = tariffs.get(key)
+            if (price === undefined) {
+              price = typeof fare === 'number' ? fare : fare(from.index, to.index, wraps, rider)
+              tariffs.set(key, price)
+            }
+            const competitor = alternatives[pair][rider].cost
+            const riders = share * (out * railProbability(journey + from.minutes[0] + to.minutes[field], price, values[rider], competitor) +
+              back * railProbability(journey + from.minutes[field] + to.minutes[0], price, values[rider], competitor))
+            passengers += riders
+            revenue += riders * price * (MINUTES_PER_HOUR / INTERVAL)
+          }
         }
         const hourly = passengers * (MINUTES_PER_HOUR / INTERVAL)
         trips += hourly
@@ -284,29 +298,32 @@ export function forecastRouteDemand(clock: DemandClock, access: Record<string, D
       for (const delta of segments) { running += delta; peak = Math.max(peak, running) }
       return Math.round(peak)
     }
-    return [period, { forward: busiest(forward), reverse: busiest(reverse), trips: Math.round(trips) }]
+    return [period, { forward: busiest(forward), reverse: busiest(reverse), trips: Math.round(trips), revenue }]
   })) as Record<DemandWindow, RouteDemand>
 }
 
-function alternative(pair: TripPair, peak: boolean, profile: HistoricalProfile) {
+function alternative(pair: TripPair, peak: boolean, profile: HistoricalProfile, value: number) {
   const directTunnel = pair.corridor === 'east' && profile.eastRoad || pair.corridor === 'west' && profile.westRoad
   const roadRelief = pair.harbour ? directTunnel ? 5 : profile.eastRoad ? 1 : 0 : 0
   const walk = pair.harbour || pair.feeders || pair.km > 3.8 ? Infinity : 3 + pair.km * 15.2
-  const bus = pair.baseline + (peak ? 5 : 1) + MODE_VALUE * (pair.harbour ? 15 : 7) - roadRelief
-  const minibus = pair.harbour || pair.feeders > 25 ? Infinity : 9 + pair.km * 2.8 + pair.feeders + (peak ? 6 : 2) + MODE_VALUE * 10
+  const bus = pair.baseline + (peak ? 5 : 1) - roadRelief
+  const minibus = pair.harbour || pair.feeders > 25 ? Infinity : 9 + pair.km * 2.8 + pair.feeders + (peak ? 6 : 2)
   const tram = pair.tram ? 9 + pair.km * 5.1 : Infinity
-  const ferry = !pair.harbour ? Infinity : 19 + 1.8 * pair.km + pair.ferryWalk + pair.feeders + MODE_VALUE * 7
+  const ferry = !pair.harbour ? Infinity : 19 + 1.8 * pair.km + pair.ferryWalk + pair.feeders
   const car = 12 + pair.km * 1.85 + pair.feeders * .72 + (peak ? 9 : 2) + (pair.harbour ? 12 : 0) +
-    MODE_VALUE * 18 + (profile.year < 1990 ? 15 : 9) - roadRelief
+    (profile.year < 1990 ? 15 : 9) - roadRelief
   const regionalRail = pair.bank === 6 && profile.expressBoundary ? 20 + pair.km * 1.5 :
     pair.regional ? 19 + pair.km * 1.6 + pair.feeders * (profile.electrified ? .68 : .9) +
     (profile.electrified ? 1 : 8) : Infinity
-  const costs = [walk, bus, minibus, tram, ferry, car, regionalRail]
+  const times = [walk, bus, minibus, tram, ferry, car, regionalRail]
+  const fares = [0, pair.harbour ? 15 : 7, 10, 3, 7, 18, 9]
+  const costs = times.map((minutes, index) => minutes + value * fares[index] * profile.prices)
   const best = Math.min(...costs)
   const weights = costs.map((cost) => Math.exp((best - cost) / 6.8))
   const total = weights.reduce((sum, value) => sum + value, 0)
   let cumulative = 0
-  return { mode: choices[costs.indexOf(best)], cost: best - Math.log(total) * 2.3,
+  const preferred = costs.indexOf(best)
+  return { mode: choices[preferred], minutes: times[preferred], cost: best - Math.log(total) * 2.3,
     cumulative: weights.map((value) => cumulative += value / total) }
 }
 
@@ -379,10 +396,12 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
   }
   const newQueue = new Map<string, PassengerGroup>()
   const peak = isPeak(game)
-  const alternatives = alternativesFor(profile, peak)
+  const alternatives = alternativesFor(game, profile, peak)
+  const policy = activeFare(game)
+  const valueOfMoney = Object.fromEntries(fareRiders.map((rider) => [rider, fareValue(game, rider)])) as Record<FareRider, number>
   const operations = game.hongKong!
   const pressure = operations.poorlyServed ??= {}
-  const roundAlternatives = (amount: number, other: typeof alternatives[number], phase: number) => {
+  const roundAlternatives = (amount: number, other: ReturnType<typeof alternative>, phase: number) => {
     let prior = 0
     for (const [index, mode] of choices.entries()) {
       const assigned = index === choices.length - 1 ? amount : Math.floor(amount * other.cumulative[index] + phase)
@@ -403,13 +422,22 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
       leaving += trips
       post(game, 'demand', trips)
       game.hongKong!.od[pair.key] = (game.hongKong!.od[pair.key] ?? 0) + trips
-      const other = alternatives[pair.indexed]
+      const otherModes = alternatives[pair.indexed]
+      const other = otherModes.resident
       const to = stops[j]
-      const candidates: { value: number; journey: Journey; access: number; egress: number }[] = []
+      const phase = ((pair.indexed + game.minute / INTERVAL * 17) % 101) / 101
+      if (!from.length || !to.length) {
+        roundAlternatives(trips, other, phase)
+        if (other.cost > 45) pressure[zones[i].id] = (pressure[zones[i].id] ?? 0) + trips
+        continue
+      }
+      const candidates: { value: number; journey: Journey; access: number; egress: number; rider: FareRider }[] = []
       for (const board of from) for (const alight of to) {
         if (board.stationId === alight.stationId) continue
         const path = getPath(board.stationId, alight.stationId)
         if (!path) continue
+        const fares = new Map<FareRider, number>()
+        const legacyFare = path.tickets.reduce((sum, ticket) => sum + ticket.fare, 0)
         for (const [p, purpose] of purposes.entries()) {
           const field = purpose.profile
           const weights = [gravity[p][pair.indexed] * rates[p][0], gravity[p][j * count + i] * rates[p][1]]
@@ -419,35 +447,49 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
             const access = board.minutes[origin], egress = alight.minutes[target]
             const served = board.shares[origin] * alight.shares[target]
             if (served <= 0 || share <= 0) continue
-            const rail = path.cost + access + egress
-            const probability = .91 / (1 + Math.exp((rail - other.cost) / 5.5))
-            const value = share / expected * served * probability
-            if (value > 0.00001) candidates.push({ value, journey: path, access, egress })
+            for (const [rider, fraction] of riderMix(purpose.id)) {
+              let fare = fares.get(rider)
+              if (fare === undefined) {
+                fare = policy && path.farePath ? fareCents(policy, path.farePath, rider) / 100 : legacyFare
+                fares.set(rider, fare)
+              }
+              const competitor = otherModes[rider]
+              const probability = railProbability(path.minutes + access + egress, fare, valueOfMoney[rider], competitor.cost)
+              const value = share / expected * served * fraction * probability
+              if (value > 0.000002) candidates.push({ value, journey: path, access, egress, rider })
+            }
           }
         }
       }
       const eligible = candidates.reduce((sum, option) => sum + option.value, 0)
       const rail = eligible ? rounded(game, 'rail:' + pair.key, trips * eligible, trips) : 0
-      roundAlternatives(trips - rail, other, ((pair.indexed + game.minute / INTERVAL * 17) % 101) / 101)
-      if (other.cost > 45 && trips > rail) pressure[zones[i].id] = (pressure[zones[i].id] ?? 0) + trips - rail
-      if (!rail) continue
       // Allocate the integer batch once, even when several stations cover the same district.
-      const allocations = candidates.map((option, k) => ({ k, passengers: Math.floor(rail * option.value / eligible), remainder: (rail * option.value / eligible) % 1 }))
+      const allocations = rail ? candidates.map((option, k) =>
+        ({ k, passengers: Math.floor(rail * option.value / eligible), remainder: (rail * option.value / eligible) % 1 })) : []
       const short = rail - allocations.reduce((sum, option) => sum + option.passengers, 0)
       allocations.sort((a, b) => b.remainder - a.remainder).slice(0, short).forEach((option) => option.passengers++)
       for (const { k, passengers } of allocations) {
         if (!passengers) continue
         const option = candidates[k]
         const walk = Math.round(option.access * 2) / 2, egress = Math.round(option.egress * 2) / 2
-        const key = JSON.stringify([option.journey.legs, walk, egress, other.mode, zones[i].id])
+        const { rider, journey } = option
+        const competitor = otherModes[rider]
+        const alternativeMinutes = competitor.minutes
+        const key = JSON.stringify([journey.legs, walk, egress, competitor.mode, Math.round(alternativeMinutes / 3), zones[i].id, rider])
         const existing = newQueue.get(key)
         if (existing) existing.count += passengers
-      else {
-        const fareMeter = newFareMeter(game)
-        newQueue.set(key, { count: passengers, started: game.minute, readyAt: game.minute + walk, egress,
-          legs: option.journey.legs, tickets: option.journey.tickets, alternative: other.mode, origin: zones[i].id,
-          ...(fareMeter ? { fareMeter } : {}) })
+        else {
+          const fareMeter = newFareMeter(game)
+          newQueue.set(key, { count: passengers, started: game.minute, readyAt: game.minute + walk, egress,
+            legs: journey.legs, tickets: journey.tickets, alternative: competitor.mode, origin: zones[i].id, rider,
+            experience: startExperience(journey.minutes + walk + egress, alternativeMinutes, walk + egress),
+            ...(fareMeter ? { fareMeter } : {}) })
+        }
       }
+      const notRail = trips - rail
+      if (notRail) {
+        roundAlternatives(notRail, other, phase)
+        if (other.cost > 45) pressure[zones[i].id] = (pressure[zones[i].id] ?? 0) + notRail
       }
     }
     game.districtDemand[zones[i].id] = leaving
@@ -455,13 +497,16 @@ export function generateHongKongDemand(game: GameState, access: Record<string, D
   for (const group of newQueue.values()) admit(game, group.legs[0].board, group)
 }
 
-const alternateCache = new Map<string, ReturnType<typeof alternative>[]>()
-function alternativesFor(profile: HistoricalProfile, peak: boolean) {
+type Alternatives = Record<FareRider, ReturnType<typeof alternative>>
+const alternateCache = new Map<string, Alternatives[]>()
+function alternativesFor(clock: DemandClock, profile: HistoricalProfile, peak: boolean) {
   const key = profile.key + ':' + peak
   const cached = alternateCache.get(key)
   if (cached) return cached
-  const result = pairs.map((pair) => alternative(pair, peak, profile))
-  if (alternateCache.size >= 6) alternateCache.delete(alternateCache.keys().next().value!)
+  const values = fareRiders.map((rider) => fareValue(clock, rider))
+  const result = pairs.map((pair) => Object.fromEntries(fareRiders.map((rider, i) =>
+    [rider, alternative(pair, peak, profile, values[i])])) as Alternatives)
+  if (alternateCache.size >= 4) alternateCache.delete(alternateCache.keys().next().value!)
   alternateCache.set(key, result)
   return result
 }

@@ -6,7 +6,7 @@ import { graphicsQualities } from '../engine/save.ts'
 import type { GraphicsQuality, Settings } from '../engine/save.ts'
 import { LanguageSwitch } from './Chrome.tsx'
 
-export function Dialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+export function Dialog({ title, children, close, wide }: { title: string; children: ReactNode; close: () => void; wide?: boolean }) {
   const { t } = useTranslation()
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -14,7 +14,7 @@ export function Dialog({ title, children, close }: { title: string; children: Re
     if (node && !node.open) node.showModal()
     return () => node?.close()
   }, [])
-  return <dialog className="game-dialog" ref={dialog} aria-labelledby="dialog-title"
+  return <dialog className={'game-dialog' + (wide ? ' wide' : '')} ref={dialog} aria-labelledby="dialog-title"
     onCancel={(event) => { event.preventDefault(); close() }}
     onClick={(event) => { if (event.target === event.currentTarget) close() }}>
     <div className="dialog-inner">

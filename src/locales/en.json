@@ -38,6 +38,57 @@
       "legacy": "Imported line fares"
     }
   },
+  "satisfaction": {
+    "metric": "Passenger satisfaction",
+    "title": "Satisfaction analysis",
+    "score": "{{score}} / 100",
+    "insufficient": "Not enough data",
+    "scope": "View by",
+    "period": "Period",
+    "network": "Network",
+    "lines": "Line",
+    "districts": "Origin area",
+    "riders": "Passenger group",
+    "sample": "{{value}} rated journeys",
+    "previous": "Previous period {{score}}",
+    "trend": "Recent daily scores",
+    "factor": {
+      "fare": "Fare level", "affordability": "Affordability", "wait": "Waiting time", "ride": "Train travel time",
+      "crowding": "Crowding", "transfer": "Ease of transfers", "access": "Walking access", "frequency": "Frequency",
+      "reliability": "Reliability", "span": "Hours of service", "advantage": "Time versus alternatives"
+    },
+    "rider": {
+      "resident": "Local residents", "worker": "Workers", "lowIncome": "Lower-income riders",
+      "highIncome": "Higher-income riders", "student": "Students", "senior": "Older adults",
+      "child": "Children", "commuter": "Cross-border commuters", "visitor": "Visitors"
+    }
+  },
+  "forecast": {
+    "fareTitle": "Fare impact forecast",
+    "fareReview": "Preview fare impact",
+    "running": "Simulating operations · {{progress}}",
+    "failed": "The forecast could not be calculated. Close this report and try again.",
+    "measure": "Measure",
+    "mode": "Fare policy",
+    "averageFare": "Average fare",
+    "dailyTrips": "Daily passenger journeys",
+    "crossBorderTrips": "Daily cross-border rail journeys",
+    "share": "Rail mode share",
+    "satisfaction": "Passenger satisfaction",
+    "revenue": "Monthly fare revenue",
+    "expenses": "Monthly operating costs",
+    "net": "Monthly operating result",
+    "utilization": "Train capacity used",
+    "peakLoad": "Highest train load",
+    "fleet": "Fleet size",
+    "neededFleet": "Recommended fleet",
+    "peakInterval": "Peak interval",
+    "offPeakInterval": "Off-peak interval",
+    "fareDelta": "Estimated daily journey change {{trips}} · Average fare change {{fare}}",
+    "autoPurchase": "Immediate automatic fleet purchases {{amount}}",
+    "manual": "For manually managed lines, compare the recommended fleet and peak load with the current schedule before making changes.",
+    "assumptions": "{{from}} – {{to}} · {{samples}} representative operating days. Uses the saved network, historical population and prices, and simulated demand and service."
+  },
   "app": {
     "name": "MetroLab",
     "subtitle": "Transit planning simulator",

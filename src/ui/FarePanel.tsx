@@ -5,16 +5,19 @@ import { activeFare, defaultFarePolicy, discountRiders, fareCents, fareModes, va
 import type { Discounts, FareMode, FarePolicy, Rounding } from '../engine/fares.ts'
 import type { GameState } from '../engine/types.ts'
 import { dateLabel, lineLabel, number } from './format.ts'
+import { FareForecastDialog } from './ForecastPanel.tsx'
+import type { ForecastRequest } from './ForecastPanel.tsx'
 
 const distances = [2, 5, 10, 20, 40]
 
-export function FarePanel({ game, apply }: { game: GameState; apply: (action: Action) => boolean }) {
+export function FarePanel({ game, apply, onPreview }: { game: GameState; apply: (action: Action) => boolean; onPreview: () => void }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage ?? 'en'
   const current = activeFare(game)
   const suggested = defaultFarePolicy(game)
   const [draft, setDraft] = useState<FarePolicy>(() => current ?? suggested)
   const [open, setOpen] = useState(false)
+  const [request, setRequest] = useState<ForecastRequest>()
   const valid = validFarePolicy(draft)
   const changed = JSON.stringify(current) !== JSON.stringify(draft)
   const money = (cents: number) => t('fare.hkd', { value: number(cents / 100, locale, 2) })
@@ -44,11 +47,14 @@ export function FarePanel({ game, apply }: { game: GameState; apply: (action: Ac
       </label>
     </>
   }
-  return <details className="section-methods fare-manager" onToggle={(event) => setOpen(event.currentTarget.open)}>
+  return <><details className="section-methods fare-manager" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>{t('fare.title')} · {t('fare.mode.' + (current?.mode ?? 'legacy'))}</summary>
     {open && <form data-testid="fare-management" onSubmit={(event) => {
       event.preventDefault()
-      if (valid && changed) apply({ type: 'setFarePolicy', policy: draft })
+      if (valid && changed) {
+        onPreview()
+        setRequest({ kind: 'forecastFare', game, policy: draft })
+      }
     }}>
       <p className="small-hint">{t('fare.recommended', { fare: money(suggested.flat.cents) })}</p>
       <label className="select-field">{t('fare.modeLabel')}
@@ -110,11 +116,12 @@ export function FarePanel({ game, apply }: { game: GameState; apply: (action: Ac
         })}</tbody>
       </table>}
       {!valid && <p role="status" className="inline-warning">{t('fare.invalid')}</p>}
-      <button type="submit" className="action-button primary" disabled={!valid || !changed}>{t('fare.apply')}</button>
+      <button type="submit" className="action-button primary" disabled={!valid || !changed}>{t('forecast.fareReview')}</button>
       {(game.fareBook?.changes.length ?? 0) > 1 && <details className="section-methods"><summary>{t('fare.history')}</summary>
         <ul className="fare-history">{game.fareBook?.changes.slice().reverse().map((record, i) => <li key={i}>
           {dateLabel({ ...game, minute: record.minute }, locale)} · {t('fare.mode.' + record.policy.mode)}
         </li>)}</ul></details>}
     </form>}
-  </details>
+  </details>{request && <FareForecastDialog request={request} close={() => setRequest(undefined)}
+    apply={() => apply({ type: 'setFarePolicy', policy: request.policy })}/>}</>
 }

@@ -534,6 +534,8 @@ async function verifyExistingGame() {
   await page.getByRole('button', { name: 'Analytics', exact: true }).click()
   await page.getByText('Fare management', { exact: false }).first().click()
   await page.getByLabel('Single fare · HKD').fill('3')
+  await page.getByRole('button', { name: 'Preview fare impact' }).click()
+  await page.getByTestId('fare-forecast').waitFor({ timeout: 60_000 })
   await page.getByRole('button', { name: 'Confirm fare policy' }).click()
   await page.getByRole('button', { name: 'Network', exact: true }).click()
   await page.locator('.inspector .entity-row').filter({ hasText: 'M1' }).first().click()
